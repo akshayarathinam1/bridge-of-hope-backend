@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>80G Tax Receipt - {{ receipt_number }}</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+    font-size: 13px;
+    color: #1a1a2e;
+    background: #fff;
+    padding: 40px;
+  }
+
+  .receipt-container {
+    max-width: 750px;
+    margin: 0 auto;
+    border: 2px solid #1e3a5f;
+    border-radius: 8px;
+    overflow: hidden;
+  }
+
+  /* Header */
+  .header {
+    background: linear-gradient(135deg, #1e3a5f 0%, #16213e 100%);
+    color: white;
+    padding: 28px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .header .org-name {
+    font-size: 22px;
+    font-weight: 700;
+    letter-spacing: 0.5px;
+  }
+
+  .header .org-tagline {
+    font-size: 11px;
+    opacity: 0.8;
+    margin-top: 4px;
+  }
+
+  .header .receipt-badge {
+    text-align: right;
+  }
+
+  .header .receipt-badge .label {
+    font-size: 10px;
+    opacity: 0.7;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+  }
+
+  .header .receipt-badge .number {
+    font-size: 16px;
+    font-weight: 600;
+    background: rgba(255,255,255,0.15);
+    padding: 4px 12px;
+    border-radius: 4px;
+    margin-top: 4px;
+  }
+
+  /* Registration bar */
+  .reg-bar {
+    background: #f8f9fa;
+    padding: 10px 32px;
+    border-bottom: 1px solid #e9ecef;
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+    font-size: 11px;
+    color: #495057;
+  }
+
+  .reg-bar span strong { color: #1e3a5f; }
+
+  /* Title strip */
+  .title-strip {
+    background: #e8f4fd;
+    padding: 12px 32px;
+    border-bottom: 1px solid #bee3f8;
+    text-align: center;
+  }
+
+  .title-strip h2 {
+    font-size: 15px;
+    color: #1e3a5f;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+  }
+
+  .title-strip p {
+    font-size: 11px;
+    color: #4a5568;
+    margin-top: 3px;
+  }
+
+  /* Content */
+  .content {
+    padding: 28px 32px;
+  }
+
+  /* Donor section */
+  .section-title {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: #718096;
+    border-bottom: 1px solid #e2e8f0;
+    padding-bottom: 6px;
+    margin-bottom: 14px;
+    margin-top: 24px;
+  }
+
+  .section-title:first-child { margin-top: 0; }
+
+  .info-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .info-item label {
+    font-size: 11px;
+    color: #718096;
+    display: block;
+    margin-bottom: 2px;
+  }
+
+  .info-item span {
+    font-size: 13px;
+    font-weight: 500;
+    color: #1a1a2e;
+  }
+
+  /* Amount highlight */
+  .amount-box {
+    background: linear-gradient(135deg, #1e3a5f, #2563eb);
+    color: white;
+    border-radius: 8px;
+    padding: 20px 24px;
+    margin: 24px 0;
+    text-align: center;
+  }
+
+  .amount-box .amount-figure {
+    font-size: 36px;
+    font-weight: 700;
+    letter-spacing: 1px;
+  }
+
+  .amount-box .amount-words {
+    font-size: 12px;
+    opacity: 0.85;
+    margin-top: 6px;
+    font-style: italic;
+  }
+
+  .amount-box .frequency-badge {
+    display: inline-block;
+    background: rgba(255,255,255,0.2);
+    padding: 2px 10px;
+    border-radius: 12px;
+    font-size: 11px;
+    margin-top: 8px;
+  }
+
+  /* Certification */
+  .certification {
+    background: #f0fff4;
+    border: 1px solid #9ae6b4;
+    border-radius: 6px;
+    padding: 14px 18px;
+    font-size: 12px;
+    color: #276749;
+    margin: 20px 0;
+    line-height: 1.6;
+  }
+
+  /* Footer */
+  .footer {
+    border-top: 1px solid #e2e8f0;
+    padding: 16px 32px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    background: #f8f9fa;
+  }
+
+  .footer .contact {
+    font-size: 11px;
+    color: #718096;
+    line-height: 1.6;
+  }
+
+  .footer .signature {
+    text-align: right;
+    font-size: 12px;
+  }
+
+  .footer .signature .sig-line {
+    border-top: 1px solid #1e3a5f;
+    margin-top: 40px;
+    padding-top: 6px;
+    color: #1e3a5f;
+    font-weight: 500;
+  }
+
+  .watermark {
+    font-size: 10px;
+    color: #a0aec0;
+    text-align: center;
+    padding: 8px;
+    letter-spacing: 0.5px;
+  }
+</style>
+</head>
+<body>
+<div class="receipt-container">
+
+  <!-- Header -->
+  <div class="header">
+    <div>
+      <div class="org-name">{{ org_name }}</div>
+      <div class="org-tagline">Empowering Lives, Building Futures</div>
+    </div>
+    <div class="receipt-badge">
+      <div class="label">Receipt No.</div>
+      <div class="number">{{ receipt_number }}</div>
+    </div>
+  </div>
+
+  <!-- Registration Bar -->
+  <div class="reg-bar">
+    <span><strong>PAN:</strong> {{ org_pan }}</span>
+    <span><strong>80G Reg:</strong> {{ org_80g_reg }}</span>
+    <span><strong>12A Reg:</strong> {{ org_12a_reg }}</span>
+    <span><strong>NGO Darpan:</strong> {{ org_darpan_id }}</span>
+  </div>
+
+  <!-- Title Strip -->
+  <div class="title-strip">
+    <h2>Donation Receipt under Section 80G</h2>
+    <p>Financial Year {{ financial_year }} &nbsp;|&nbsp; Date: {{ receipt_date|date:"d M Y" }}</p>
+  </div>
+
+  <!-- Content -->
+  <div class="content">
+
+    <!-- Donor Details -->
+    <div class="section-title">Donor Details</div>
+    <div class="info-grid">
+      <div class="info-item">
+        <label>Full Name</label>
+        <span>{{ donor_name }}</span>
+      </div>
+      <div class="info-item">
+        <label>Email Address</label>
+        <span>{{ donor_email }}</span>
+      </div>
+      <div class="info-item">
+        <label>Phone Number</label>
+        <span>{{ donor_phone|default:"Not provided" }}</span>
+      </div>
+      <div class="info-item">
+        <label>PAN Number</label>
+        <span>{{ donor_pan }}</span>
+      </div>
+      <div class="info-item" style="grid-column: 1 / -1;">
+        <label>Address</label>
+        <span>{{ donor_address|default:"Not provided" }}</span>
+      </div>
+    </div>
+
+    <!-- Donation Amount -->
+    <div class="amount-box">
+      <div class="amount-figure">₹{{ amount_inr|floatformat:0 }}</div>
+      <div class="amount-words">{{ amount_words }}</div>
+      <div class="frequency-badge">{{ frequency }} Donation</div>
+    </div>
+
+    <!-- Payment Details -->
+    <div class="section-title">Payment Details</div>
+    <div class="info-grid">
+      <div class="info-item">
+        <label>Cause / Campaign</label>
+        <span>{{ campaign_name }}</span>
+      </div>
+      <div class="info-item">
+        <label>Payment Date</label>
+        <span>{{ payment_date|date:"d M Y, h:i A" }}</span>
+      </div>
+      <div class="info-item">
+        <label>Payment Reference</label>
+        <span>{{ payment_id }}</span>
+      </div>
+      <div class="info-item">
+        <label>Mode</label>
+        <span>Online (Razorpay)</span>
+      </div>
+    </div>
+
+    <!-- 80G Certification -->
+    <div class="certification">
+      ✓ This receipt is issued under Section 80G of the Income Tax Act, 1961. The donor is eligible
+      to claim a deduction of 50% of the donated amount from their taxable income, subject to the
+      limits specified under the Act. Please retain this receipt for your tax records.
+    </div>
+
+  </div>
+
+  <!-- Footer -->
+  <div class="footer">
+    <div class="contact">
+      <strong>{{ org_name }}</strong><br>
+      {{ org_address }}<br>
+      📞 {{ org_phone }} &nbsp; ✉ {{ org_email }}
+    </div>
+    <div class="signature">
+      <div class="sig-line">Authorized Signatory<br><small>{{ org_name }}</small></div>
+    </div>
+  </div>
+
+  <div class="watermark">
+    This is a computer-generated receipt and does not require a physical signature.
+    Receipt No: {{ receipt_number }}
+  </div>
+
+</div>
+</body>
+</html>

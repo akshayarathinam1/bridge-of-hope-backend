@@ -1,0 +1,19 @@
+"""Content URL configuration."""
+
+from django.urls import path
+from . import views
+
+app_name = "content"
+
+urlpatterns = [
+    path("hero/", views.HeroSectionView.as_view(), name="hero"),
+    path("impact-stats/", views.ImpactStatListView.as_view(), name="impact-stats"),
+    path("about/", views.AboutSectionListView.as_view(), name="about"),
+    path("team/", views.TeamMemberListView.as_view(), name="team"),
+    path("programs/", views.ProgramListView.as_view(), name="program-list"),
+    path("programs/<slug:slug>/", views.ProgramDetailView.as_view(), name="program-detail"),
+    path("gallery/", views.GalleryImageListView.as_view(), name="gallery"),
+    path("events/", views.EventListView.as_view(), name="event-list"),
+    path("events/<slug:slug>/", views.EventDetailView.as_view(), name="event-detail"),
+    path("faqs/", views.FAQListView.as_view(), name="faqs"),
+]

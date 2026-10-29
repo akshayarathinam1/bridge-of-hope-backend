@@ -1,0 +1,13 @@
+# Use this workspace to collaborate
+workspace:
+  id: 1c3f2035-284c-485f-85ba-4ea93391892d
+
+cloudResources:
+  collections:
+    ../postman/collections/Bridge of Hope Foundation — Backend API: 8546f955-58f6-4744-b468-a31423efed59
+
+# All resources in the `postman/` folder are automatically registered in Local View.
+# Point to additional files outside the `postman/` folder to register them individually. Example:
+#localResources:
+#  collections:
+#    - ../tests/E2E Test Collection/
