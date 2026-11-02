@@ -185,10 +185,14 @@ celery -A config.celery worker --loglevel=info
 
 | Method | Endpoint                                | Description           |
 | ------ | --------------------------------------- | --------------------- |
-| POST   | `/api/v1/auth/token/`                   | Get JWT tokens        |
+| POST   | `/api/v1/auth/token/`                   | Get JWT tokens (Admin/SuperAdmin only) |
 | POST   | `/api/v1/auth/token/refresh/`           | Refresh access token  |
-| GET    | `/api/v1/receipts/<receipt_number>/`     | Receipt metadata      |
-| GET    | `/api/v1/receipts/<receipt_number>/download/` | Download receipt PDF |
+| POST   | `/api/v1/auth/logout/`                  | Blacklist refresh token |
+| GET    | `/api/v1/auth/me/`                      | Current user + role   |
+| *      | `/api/v1/admin/...`                     | Dashboard, donations, subscriptions, donors, receipts, campaigns, inquiries, content, users — see `/api/docs/` |
+
+Donors download receipts with the secret link from `GET /api/v1/donations/<donation_id>/status/`
+(`/api/v1/receipts/download/<access_token>/`); receipt numbers are sequential and are never used as a download key.
 
 ---
 

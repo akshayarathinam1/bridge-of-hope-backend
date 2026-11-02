@@ -1,55 +1,55 @@
 """Receipts views."""
 
-from rest_framework import generics
-from rest_framework.permissions import IsAdminUser, AllowAny
+from django.conf import settings
+from django.http import FileResponse, Http404
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from django.http import FileResponse, Http404
-from django.conf import settings
 
 from .models import Receipt
-from .serializers import ReceiptSerializer
 
 
-class ReceiptDetailView(generics.RetrieveAPIView):
-    """
-    GET /api/v1/receipts/<receipt_number>/
-    Returns receipt metadata. PDF download is a separate endpoint.
-    """
-    serializer_class = ReceiptSerializer
-    permission_classes = [IsAdminUser]
-    lookup_field = "receipt_number"
-    queryset = Receipt.objects.select_related("donation__donor", "donation__campaign")
+def receipt_file_response(receipt: Receipt):
+    """Return the PDF: a short-lived signed URL in production, the file itself in development."""
+    if not receipt.pdf_file:
+        return Response(
+            {"success": False, "message": "Receipt PDF not yet generated."}, status=202
+        )
+
+    if not settings.DEBUG:
+        # Production: private bucket — django-storages returns a signed, expiring URL
+        return Response({"success": True, "url": receipt.pdf_file.url})
+
+    try:
+        return FileResponse(
+            receipt.pdf_file.open("rb"),
+            content_type="application/pdf",
+            as_attachment=True,
+            filename=f"Receipt_{receipt.receipt_number.replace('/', '_')}.pdf",
+        )
+    except FileNotFoundError:
+        raise Http404
 
 
 class ReceiptDownloadView(APIView):
     """
-    GET /api/v1/receipts/<receipt_number>/download/
-    Returns the signed S3 URL or streams the file for download.
+    GET /api/v1/receipts/download/<access_token>/
+
+    Public download link for a donor's 80G receipt. The token is a random
+    secret (not the sequential receipt number), shared only with the donor
+    via the thank-you page. Admins download through /api/v1/admin/receipts/.
     """
-    permission_classes = [AllowAny]  # Secured by unguessable receipt numbers
+    permission_classes = [AllowAny]
+    authentication_classes = []
 
-    def get(self, request, receipt_number, *args, **kwargs):
-        try:
-            receipt = Receipt.objects.get(receipt_number=receipt_number)
-        except Receipt.DoesNotExist:
+    @extend_schema(responses={
+        (200, "application/pdf"): OpenApiTypes.BINARY,
+        202: OpenApiTypes.OBJECT,
+    }, description="PDF in development; JSON with a signed `url` in production; 202 if not generated yet.")
+    def get(self, request, access_token, *args, **kwargs):
+        receipt = Receipt.objects.filter(access_token=access_token).first()
+        if receipt is None:
             raise Http404
-
-        if not receipt.pdf_file:
-            return Response({"error": "Receipt PDF not yet generated."}, status=202)
-
-        if not settings.DEBUG:
-            # Production: return a signed URL
-            url = receipt.pdf_file.url  # django-storages generates signed URL
-            return Response({"url": url})
-        else:
-            # Development: stream the file
-            try:
-                return FileResponse(
-                    open(receipt.pdf_file.path, "rb"),
-                    content_type="application/pdf",
-                    as_attachment=True,
-                    filename=f"Receipt_{receipt_number.replace('/', '_')}.pdf",
-                )
-            except FileNotFoundError:
-                raise Http404
+        return receipt_file_response(receipt)

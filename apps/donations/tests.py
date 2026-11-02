@@ -1,0 +1,246 @@
+"""Tests for the donate flow: create-order idempotency, verify, webhook, receipts."""
+
+import hashlib
+import hmac
+import json
+import shutil
+import tempfile
+from unittest import mock
+
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.urls import reverse
+from rest_framework.test import APIClient
+
+from apps.campaigns.models import Campaign
+from apps.donations.models import Donation, PaymentEvent, Subscription
+from apps.donors.models import Donor
+from apps.receipts.models import Receipt
+
+KEY_SECRET = "test_key_secret"
+WEBHOOK_SECRET = "test_webhook_secret"
+MEDIA_ROOT = tempfile.mkdtemp()
+
+
+def sign(message: str, secret: str = KEY_SECRET) -> str:
+    return hmac.new(secret.encode(), message.encode(), hashlib.sha256).hexdigest()
+
+
+@override_settings(
+    RAZORPAY_KEY_ID="rzp_test_key",
+    RAZORPAY_KEY_SECRET=KEY_SECRET,
+    RAZORPAY_WEBHOOK_SECRET=WEBHOOK_SECRET,
+    MEDIA_ROOT=MEDIA_ROOT,
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+)
+class DonateFlowTests(TestCase):
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(MEDIA_ROOT, ignore_errors=True)
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.campaign = Campaign.objects.create(
+            slug="education", name="Education", description="x", goal_paise=10_000_000,
+        )
+        self.order_body = {
+            "full_name": "Asha Kumar",
+            "email": "asha@example.com",
+            "amount": 500,
+            "campaign_slug": "education",
+            "pan_number": "ABCDE1234F",
+        }
+        self.order_counter = 0
+        patcher = mock.patch("apps.donations.views.create_order", side_effect=self._fake_order)
+        self.create_order = patcher.start()
+        self.addCleanup(patcher.stop)
+        pdf_patcher = mock.patch(
+            "apps.receipts.pdf_generator.generate_receipt_pdf", return_value=b"%PDF-1.4 test"
+        )
+        pdf_patcher.start()
+        self.addCleanup(pdf_patcher.stop)
+
+    def _fake_order(self, amount_paise, receipt=""):
+        self.order_counter += 1
+        return {"id": f"order_{self.order_counter}", "amount": amount_paise}
+
+    def _create(self, body=None, key=None):
+        headers = {"HTTP_IDEMPOTENCY_KEY": key} if key else {}
+        return self.client.post(
+            reverse("donations:create-order"), body or self.order_body, format="json", **headers
+        )
+
+    def _webhook(self, event_id, event, entity_payload):
+        body = json.dumps({"id": event_id, "event": event, "payload": entity_payload}).encode()
+        return self.client.generic(
+            "POST", reverse("webhooks:razorpay-webhook"), body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest(),
+        )
+
+    def _captured(self, event_id, order_id, amount=50000, payment_id="pay_1"):
+        return self._webhook(event_id, "payment.captured", {
+            "payment": {"entity": {"id": payment_id, "order_id": order_id, "amount": amount, "currency": "INR"}},
+        })
+
+    # ── create-order ────────────────────────────────────────────────────
+
+    def test_create_order_stores_donor_snapshot(self):
+        response = self._create()
+        self.assertEqual(response.status_code, 201)
+        donation = Donation.objects.get()
+        self.assertEqual(donation.amount_paise, 50000)
+        self.assertEqual(donation.notes["donor"]["pan_number"], "ABCDE1234F")
+
+    def test_same_idempotency_key_returns_same_order(self):
+        first = self._create(key="form-submit-123")
+        second = self._create(key="form-submit-123")
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        self.assertEqual(first.data["razorpay_order_id"], second.data["razorpay_order_id"])
+        self.assertEqual(second["Idempotent-Replayed"], "true")
+        self.assertEqual(self.create_order.call_count, 1)
+        self.assertEqual(Donation.objects.count(), 1)
+
+    def test_idempotency_key_reused_with_different_body_is_rejected(self):
+        self._create(key="form-submit-123")
+        response = self._create({**self.order_body, "amount": 900}, key="form-submit-123")
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(Donation.objects.count(), 1)
+
+    def test_gateway_failure_does_not_burn_idempotency_key(self):
+        self.create_order.side_effect = [Exception("gateway down"), {"id": "order_ok", "amount": 50000}]
+        self.assertEqual(self._create(key="retry-key-1").status_code, 502)
+        response = self._create(key="retry-key-1")
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["razorpay_order_id"], "order_ok")
+
+    def test_existing_donor_is_not_overwritten_by_public_checkout(self):
+        Donor.objects.create(full_name="Real Owner", email="asha@example.com", pan_number="ZZZZZ9999Z")
+        self._create({**self.order_body, "full_name": "Attacker", "pan_number": "ABCDE1234F"})
+        donor = Donor.objects.get(email="asha@example.com")
+        self.assertEqual(donor.full_name, "Real Owner")
+        self.assertEqual(donor.pan_number, "ZZZZZ9999Z")
+
+    # ── verify ──────────────────────────────────────────────────────────
+
+    def test_verify_marks_paid_and_is_repeatable(self):
+        order_id = self._create().data["razorpay_order_id"]
+        body = {
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": "pay_1",
+            "razorpay_signature": sign(f"{order_id}|pay_1"),
+        }
+        url = reverse("donations:verify-payment")
+        self.assertEqual(self.client.post(url, body, format="json").status_code, 200)
+        self.assertEqual(self.client.post(url, body, format="json").status_code, 200)
+        self.assertEqual(Donation.objects.get().status, Donation.Status.PAID)
+
+    def test_verify_rejects_bad_signature(self):
+        order_id = self._create().data["razorpay_order_id"]
+        response = self.client.post(reverse("donations:verify-payment"), {
+            "razorpay_order_id": order_id, "razorpay_payment_id": "pay_1", "razorpay_signature": "bad",
+        }, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
+
+    # ── webhook ─────────────────────────────────────────────────────────
+
+    def test_webhook_rejects_bad_signature(self):
+        response = self.client.post(
+            reverse("webhooks:razorpay-webhook"), {"id": "evt", "event": "payment.captured"},
+            format="json", HTTP_X_RAZORPAY_SIGNATURE="bad",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(PaymentEvent.objects.exists())
+
+    def test_payment_captured_counts_once_and_issues_one_receipt(self):
+        order_id = self._create().data["razorpay_order_id"]
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._captured("evt_1", order_id).status_code, 200)
+        with self.captureOnCommitCallbacks(execute=True):
+            replay = self._captured("evt_1", order_id)
+        self.assertEqual(replay.data["status"], "already_processed")
+
+        self.campaign.refresh_from_db()
+        self.assertEqual(self.campaign.raised_paise, 50000)
+        self.assertEqual(self.campaign.donor_count, 1)
+        receipt = Receipt.objects.get()
+        self.assertTrue(receipt.receipt_number.startswith("BOH/"))
+        self.assertEqual(receipt.status, Receipt.Status.SENT)
+
+    def test_failed_event_is_retried_not_dropped(self):
+        order_id = self._create().data["razorpay_order_id"]
+        with mock.patch(
+            "apps.webhooks.views.add_to_campaign_total", side_effect=RuntimeError("db hiccup")
+        ):
+            self.assertEqual(self._captured("evt_2", order_id).status_code, 500)
+
+        # Whole event rolled back; Razorpay's retry processes it
+        self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._captured("evt_2", order_id).data["status"], "ok")
+        self.assertEqual(Donation.objects.get().status, Donation.Status.PAID)
+
+    def test_amount_mismatch_is_not_marked_paid(self):
+        order_id = self._create().data["razorpay_order_id"]
+        self._captured("evt_3", order_id, amount=100)
+        donation = Donation.objects.get()
+        self.assertEqual(donation.status, Donation.Status.CREATED)
+        self.assertEqual(donation.notes["amount_mismatch"], 100)
+
+    def test_refund_created_and_processed_apply_once(self):
+        order_id = self._create().data["razorpay_order_id"]
+        with self.captureOnCommitCallbacks(execute=True):
+            self._captured("evt_4", order_id)
+        refund = {"refund": {"entity": {"id": "rfnd_1", "payment_id": "pay_1", "amount": 20000}}}
+        self._webhook("evt_5", "refund.created", refund)
+        self._webhook("evt_6", "refund.processed", refund)
+
+        donation = Donation.objects.get()
+        self.assertEqual(donation.refunded_paise, 20000)
+        self.assertEqual(donation.status, Donation.Status.PARTIALLY_REFUNDED)
+        self.campaign.refresh_from_db()
+        self.assertEqual(self.campaign.raised_paise, 30000)
+
+    def test_subscription_first_charge_pays_checkout_row(self):
+        with mock.patch("apps.donations.views.create_plan", return_value={"id": "plan_1"}), \
+                mock.patch("apps.donations.views.create_subscription", return_value={"id": "sub_1"}):
+            self._create({**self.order_body, "frequency": "monthly"})
+
+        charge = lambda evt, pay: self._webhook(evt, "subscription.charged", {  # noqa: E731
+            "payment": {"entity": {"id": pay, "amount": 50000}},
+            "subscription": {"entity": {"id": "sub_1"}},
+        })
+        with self.captureOnCommitCallbacks(execute=True):
+            charge("evt_7", "pay_m1")
+        with self.captureOnCommitCallbacks(execute=True):
+            charge("evt_8", "pay_m2")
+
+        self.assertEqual(Donation.objects.count(), 2)  # checkout row reused, one new cycle
+        self.assertFalse(Donation.objects.filter(status=Donation.Status.CREATED).exists())
+        self.assertEqual(Subscription.objects.get().paid_cycles, 2)
+        self.assertEqual(Receipt.objects.count(), 2)
+
+    # ── status + receipt download ───────────────────────────────────────
+
+    def test_status_endpoint_and_token_download(self):
+        response = self._create()
+        donation_id, order_id = response.data["donation_id"], response.data["razorpay_order_id"]
+        status_url = reverse("donations:donation-status", args=[donation_id])
+
+        pending = self.client.get(status_url).data
+        self.assertEqual(pending["receipt"]["status"], "pending")
+        self.assertNotIn("email", json.dumps(pending))
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._captured("evt_9", order_id)
+        ready = self.client.get(status_url).data
+        self.assertEqual(ready["status"], "paid")
+        self.assertIsNotNone(ready["receipt"]["download_url"])
+
+        token = Receipt.objects.get().access_token
+        self.assertEqual(self.client.get(reverse("receipts:receipt-download", args=[token])).status_code, 200)
+        self.assertEqual(self.client.get(reverse("receipts:receipt-download", args=["guess"])).status_code, 404)

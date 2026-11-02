@@ -3,10 +3,13 @@
 from rest_framework import generics, filters
 from rest_framework.permissions import AllowAny
 from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from .models import Campaign
 from .serializers import CampaignListSerializer, CampaignDetailSerializer
 
 
+@extend_schema(parameters=[OpenApiParameter("program", OpenApiTypes.STR, description="Program slug")])
 class CampaignListView(generics.ListAPIView):
     """
     GET /api/v1/campaigns/
@@ -23,7 +26,12 @@ class CampaignListView(generics.ListAPIView):
     ordering_fields = ["display_order", "raised_paise", "created_at"]
 
     def get_queryset(self):
-        return Campaign.objects.filter(status=Campaign.Status.ACTIVE)
+        qs = Campaign.objects.filter(status=Campaign.Status.ACTIVE)
+        # ?program=<program-slug> — causes under one program area
+        program = self.request.query_params.get("program")
+        if program:
+            qs = qs.filter(program__slug=program)
+        return qs
 
 
 class CampaignDetailView(generics.RetrieveAPIView):

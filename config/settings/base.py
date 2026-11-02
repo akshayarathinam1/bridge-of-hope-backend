@@ -34,6 +34,7 @@ DJANGO_APPS = [
 THIRD_PARTY_APPS = [
     "rest_framework",
     "rest_framework_simplejwt",
+    "rest_framework_simplejwt.token_blacklist",  # logout + BLACKLIST_AFTER_ROTATION
     "corsheaders",
     "django_filters",
     "django_celery_beat",
@@ -49,6 +50,9 @@ LOCAL_APPS = [
     "apps.receipts",
     "apps.webhooks",
     "apps.accounts",
+    "apps.inquiries",
+    "apps.content",
+    "apps.admin_api",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
@@ -162,7 +166,7 @@ REST_FRAMEWORK = {
         "donation": "10/minute",    # Strict limit for donate endpoint
         "contact": "5/minute",      # Strict limit for contact form
     },
-    "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
+    "DEFAULT_SCHEMA_CLASS": "config.schema.TaggedAutoSchema",  # one /api/docs/ section per topic
     "DEFAULT_PAGINATION_CLASS": "rest_framework.pagination.PageNumberPagination",
     "PAGE_SIZE": 20,
     "EXCEPTION_HANDLER": "config.exceptions.custom_exception_handler",
@@ -270,15 +274,13 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": (
         "## Backend API for Bridge of Hope Foundation\n\n"
         "### Authentication\n"
-        "1. `POST /api/v1/auth/token/` → get `access` token\n"
-        "2. Click **Authorize** button (🔒) above → enter `Bearer <access_token>`\n"
+        "1. `POST /api/v1/auth/token/` → copy the `access` token\n"
+        "2. Click **Authorize** (🔒) above → paste the token only (Swagger adds `Bearer` for you)\n"
         "3. All protected endpoints are now unlocked\n\n"
-        "### Key Endpoints\n"
-        "- **Campaigns:** Browse fundraising causes\n"
-        "- **Donations:** Full Razorpay payment flow\n"
-        "- **Receipts:** Download 80G tax certificates\n"
-        "- **Content:** CMS data (hero, team, FAQs, gallery)\n"
-        "- **Inquiries:** Contact & CSR partnership form\n"
+        "### Sections\n"
+        "- **Public site:** `auth`, `campaigns`, `donations`, `receipts`, `content`, `inquiries`\n"
+        "- **Admin dashboard (JWT):** every section starting with `admin:`\n"
+        "- **Razorpay:** `webhooks`\n"
     ),
     "VERSION": "1.0.0",
     "SERVE_INCLUDE_SCHEMA": False,
@@ -292,7 +294,7 @@ SPECTACULAR_SETTINGS = {
                 "type": "http",
                 "scheme": "bearer",
                 "bearerFormat": "JWT",
-                "description": "Get token from POST /api/v1/auth/token/ then paste here as: Bearer <token>",
+                "description": "Get a token from POST /api/v1/auth/token/ and paste only the token (no 'Bearer' prefix)",
             }
         }
     },
@@ -303,16 +305,43 @@ SPECTACULAR_SETTINGS = {
         "deepLinking": True,                # Permalink to each endpoint
         "defaultModelsExpandDepth": 2,
         "defaultModelExpandDepth": 2,
-        "docExpansion": "list",             # Show endpoint list collapsed by default
+        "docExpansion": "none",             # Sections collapsed — click a topic to open it
     },
     "SWAGGER_UI_FAVICON_HREF": "https://bh-foundations.vercel.app/favicon.ico",
+    # Several models have a `status` field with different choices — give each enum its own name
+    "ENUM_NAME_OVERRIDES": {
+        "DonationStatusEnum": "apps.donations.models.Donation.Status",
+        "SubscriptionStatusEnum": "apps.donations.models.Subscription.Status",
+        "CampaignStatusEnum": "apps.campaigns.models.Campaign.Status",
+        "ReceiptStatusEnum": "apps.receipts.models.Receipt.Status",
+        "InquiryStatusEnum": "apps.inquiries.models.Inquiry.Status",
+        "EventStatusEnum": "apps.content.models.Event.Status",
+    },
+    # Section order on /api/docs/. Tags come from config.schema.TaggedAutoSchema.
     "TAGS": [
-        {"name": "auth", "description": "JWT Authentication — login and token refresh"},
-        {"name": "campaigns", "description": "Fundraising campaigns and cause pages"},
-        {"name": "donations", "description": "Razorpay payment flow — one-time and monthly"},
-        {"name": "receipts", "description": "80G tax receipt download"},
-        {"name": "content", "description": "CMS — hero, team, programs, gallery, FAQs"},
-        {"name": "inquiries", "description": "Contact form and CSR partnership inquiries"},
-        {"name": "webhooks", "description": "Razorpay webhook handler (signature-verified)"},
+        {"name": "auth", "description": "Admin login, token refresh, logout, profile, password"},
+        {"name": "campaigns", "description": "Public: fundraising causes and preset amounts"},
+        {"name": "donations", "description": "Public: Razorpay checkout — create order, verify, status"},
+        {"name": "receipts", "description": "Public: 80G receipt download by secret token"},
+        {"name": "content", "description": "Public: CMS — hero, stats, about, team, programs, gallery, events, FAQs, policy pages"},
+        {"name": "inquiries", "description": "Public: contact and CSR form"},
+        {"name": "admin: dashboard", "description": "Admin: KPIs, recent donations, monthly trend"},
+        {"name": "admin: donations", "description": "Admin: list, detail, CSV export, refunds"},
+        {"name": "admin: subscriptions", "description": "Admin: monthly donors, cancel"},
+        {"name": "admin: donors", "description": "Admin: donor list, history, CSV export"},
+        {"name": "admin: receipts", "description": "Admin: 80G receipts — download, resend, regenerate"},
+        {"name": "admin: campaigns", "description": "Admin: create and edit campaigns"},
+        {"name": "admin: inquiries", "description": "Admin: contact form inbox"},
+        {"name": "admin: content/hero", "description": "Admin: home page banners"},
+        {"name": "admin: content/impact-stats", "description": "Admin: home page impact counters"},
+        {"name": "admin: content/about", "description": "Admin: mission, vision, story, values"},
+        {"name": "admin: content/team", "description": "Admin: team members and photos"},
+        {"name": "admin: content/programs", "description": "Admin: the five program areas"},
+        {"name": "admin: content/gallery", "description": "Admin: gallery photos (multipart upload)"},
+        {"name": "admin: content/events", "description": "Admin: events"},
+        {"name": "admin: content/faqs", "description": "Admin: FAQs"},
+        {"name": "admin: content/pages", "description": "Admin: privacy, terms and refund pages"},
+        {"name": "admin: users", "description": "SuperAdmin: dashboard user accounts and roles"},
+        {"name": "webhooks", "description": "Razorpay webhook handler (signature-verified, not for manual use)"},
     ],
 }

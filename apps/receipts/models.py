@@ -1,7 +1,14 @@
 """Receipts models — 80G tax receipt tracking."""
 
+import secrets
+
 from django.db import models
 from apps.donations.models import Donation
+
+
+def generate_access_token() -> str:
+    """Unguessable token for the public PDF download link."""
+    return secrets.token_urlsafe(32)
 
 
 def get_financial_year() -> str:
@@ -64,6 +71,11 @@ class Receipt(models.Model):
         help_text="Format: BOH/2024-25/00042"
     )
 
+    # Receipt numbers are sequential, so the public download is keyed by this secret instead
+    access_token = models.CharField(
+        max_length=64, unique=True, default=generate_access_token, editable=False,
+    )
+
     # PDF storage
     pdf_file = models.FileField(
         upload_to="receipts/%Y/%m/",
@@ -105,5 +117,5 @@ class Receipt(models.Model):
             financial_year=fy,
             sequence_number=seq,
             receipt_number=receipt_number,
-            sent_to_email=donation.donor.email,
+            sent_to_email=donation.notes.get("donor", {}).get("email") or donation.donor.email,
         )

@@ -1,0 +1,104 @@
+---
+title: Bridge of Hope — donations, payments and receipts
+---
+erDiagram
+  content_program ||--o{ campaigns_campaign : "funds"
+  campaigns_campaign ||--o{ campaigns_presetamount : "offers"
+  campaigns_campaign ||--o{ donations_donation : "receives"
+  campaigns_campaign ||--o{ donations_subscription : "receives"
+  donors_donor ||--o{ donations_donation : "makes"
+  donors_donor ||--o{ donations_subscription : "holds"
+  donations_subscription |o--o{ donations_donation : "billing cycles"
+  donations_donation ||--o| receipts_receipt : "gets 80G"
+  donors_donor {
+    bigint id PK
+    varchar email UK
+    varchar full_name
+    varchar phone
+    varchar address_line1
+    varchar city
+    varchar state
+    varchar pincode
+    varchar pan_number
+    bool wants_updates
+    datetime consent_given_at
+  }
+  campaigns_campaign {
+    bigint id PK
+    varchar slug UK
+    varchar name
+    bigint program_id FK
+    bigint goal_paise
+    bigint raised_paise
+    int donor_count
+    varchar status
+    bool is_featured
+    bool allow_custom_amount
+    datetime ends_at
+  }
+  campaigns_presetamount {
+    bigint id PK
+    bigint campaign_id FK
+    bigint amount_paise
+    varchar label
+    bool is_default
+  }
+  donations_donation {
+    uuid id PK
+    bigint donor_id FK
+    bigint campaign_id FK
+    uuid subscription_id FK
+    bigint amount_paise
+    bigint refunded_paise
+    varchar frequency
+    varchar status
+    varchar razorpay_order_id UK
+    varchar razorpay_payment_id
+    varchar razorpay_subscription_id
+    bool campaign_total_updated
+    json notes "donor snapshot, refund ids"
+    varchar ip_address
+    datetime paid_at
+  }
+  donations_subscription {
+    uuid id PK
+    bigint donor_id FK
+    bigint campaign_id FK
+    bigint amount_paise
+    varchar razorpay_subscription_id UK
+    varchar razorpay_plan_id
+    varchar status
+    int paid_cycles
+    datetime cancelled_at
+  }
+  receipts_receipt {
+    bigint id PK
+    uuid donation_id FK,UK
+    varchar receipt_number UK
+    varchar financial_year
+    int sequence_number
+    varchar access_token UK
+    varchar pdf_file
+    varchar status
+    varchar sent_to_email
+    datetime email_sent_at
+  }
+  receipts_receiptcounter {
+    bigint id PK
+    varchar financial_year UK
+    int last_number
+  }
+  donations_paymentevent {
+    bigint id PK
+    varchar razorpay_event_id UK
+    varchar event_type
+    json payload
+    bool processed
+    text processing_error
+    datetime processed_at
+  }
+  content_program {
+    bigint id PK
+    varchar slug UK
+    varchar name
+  }

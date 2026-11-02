@@ -22,10 +22,24 @@ X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_BROWSER_XSS_FILTER = True
 
+# Render sits behind exactly one proxy. Without this, DRF throttles key on the
+# whole client-supplied X-Forwarded-For header, so anyone can bypass the
+# donation / contact rate limits by sending a random header.
+REST_FRAMEWORK = {**REST_FRAMEWORK, "NUM_PROXIES": config("NUM_PROXIES", default=1, cast=int)}
+
 # ---------------------------------------------------------------------------
 # File Storage (AWS S3 / Cloudflare R2)
 # ---------------------------------------------------------------------------
-DEFAULT_FILE_STORAGE = "storages.backends.s3boto3.S3Boto3Storage"
+# DEFAULT_FILE_STORAGE was removed in Django 5.1 and is silently ignored, which
+# left receipts on the server's local (ephemeral) disk. Use the STORAGES API.
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+    },
+}
 AWS_ACCESS_KEY_ID = config("AWS_ACCESS_KEY_ID")
 AWS_SECRET_ACCESS_KEY = config("AWS_SECRET_ACCESS_KEY")
 AWS_STORAGE_BUCKET_NAME = config("AWS_STORAGE_BUCKET_NAME")

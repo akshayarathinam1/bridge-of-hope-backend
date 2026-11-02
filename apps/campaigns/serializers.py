@@ -18,11 +18,12 @@ class CampaignListSerializer(serializers.ModelSerializer):
     goal_inr = serializers.FloatField(read_only=True)
     raised_inr = serializers.FloatField(read_only=True)
     progress_percent = serializers.FloatField(read_only=True)
+    program = serializers.SlugRelatedField(slug_field="slug", read_only=True)
 
     class Meta:
         model = Campaign
         fields = [
-            "id", "slug", "name", "tagline", "cover_image",
+            "id", "slug", "name", "tagline", "cover_image", "program",
             "goal_inr", "raised_inr", "progress_percent",
             "donor_count", "status", "is_featured",
         ]
@@ -35,11 +36,12 @@ class CampaignDetailSerializer(serializers.ModelSerializer):
     raised_inr = serializers.FloatField(read_only=True)
     progress_percent = serializers.FloatField(read_only=True)
     preset_amounts = PresetAmountSerializer(many=True, read_only=True)
+    program = serializers.SlugRelatedField(slug_field="slug", read_only=True)
 
     class Meta:
         model = Campaign
         fields = [
-            "id", "slug", "name", "tagline", "description", "cover_image",
+            "id", "slug", "name", "tagline", "description", "cover_image", "program",
             "icon", "goal_inr", "raised_inr", "progress_percent",
             "donor_count", "status", "is_featured", "allow_custom_amount",
             "preset_amounts", "ends_at", "created_at",

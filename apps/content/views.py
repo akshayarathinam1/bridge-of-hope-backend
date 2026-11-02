@@ -1,15 +1,20 @@
 """Content views — read-only APIs for the frontend."""
 
+from django.conf import settings
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics
 from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from .models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
-    Program, GalleryImage, Event, FAQ,
+    Program, GalleryImage, Event, FAQ, PolicyPage,
 )
 from .serializers import (
     HeroSectionSerializer, ImpactStatSerializer, AboutSectionSerializer,
     TeamMemberSerializer, ProgramSerializer, GalleryImageSerializer,
-    EventSerializer, FAQSerializer,
+    EventSerializer, FAQSerializer, PolicyPageSerializer,
 )
 
 
@@ -66,13 +71,20 @@ class ProgramDetailView(generics.RetrieveAPIView):
     authentication_classes = []
 
 
+@extend_schema(parameters=[OpenApiParameter("program", OpenApiTypes.STR, description="Program slug")])
 class GalleryImageListView(generics.ListAPIView):
-    """GET /api/v1/content/gallery/"""
+    """GET /api/v1/content/gallery/?program=<program-slug> (or ?category=)"""
     serializer_class = GalleryImageSerializer
-    queryset = GalleryImage.objects.filter(is_active=True)
     filterset_fields = ["category"]
     permission_classes = [AllowAny]
     authentication_classes = []
+
+    def get_queryset(self):
+        qs = GalleryImage.objects.filter(is_active=True).select_related("program")
+        program = self.request.query_params.get("program")
+        if program:
+            qs = qs.filter(program__slug=program)
+        return qs
 
 
 class EventListView(generics.ListAPIView):
@@ -100,3 +112,34 @@ class FAQListView(generics.ListAPIView):
     pagination_class = None
     permission_classes = [AllowAny]
     authentication_classes = []
+
+
+class PolicyPageDetailView(generics.RetrieveAPIView):
+    """GET /api/v1/content/pages/<slug>/ — privacy-policy, terms, refund-policy"""
+    serializer_class = PolicyPageSerializer
+    queryset = PolicyPage.objects.filter(is_published=True)
+    lookup_field = "slug"
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+
+class SiteInfoView(APIView):
+    """
+    GET /api/v1/content/site-info/
+    Organisation details for the header/footer and contact page (from ORG_* settings).
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        return Response({
+            "name": settings.ORG_NAME,
+            "email": settings.ORG_EMAIL,
+            "phone": settings.ORG_PHONE,
+            "address": settings.ORG_ADDRESS,
+            "pan": settings.ORG_PAN,
+            "registration_80g": settings.ORG_80G_REG_NO,
+            "registration_12a": settings.ORG_12A_REG_NO,
+            "darpan_id": settings.ORG_DARPAN_ID,
+        })

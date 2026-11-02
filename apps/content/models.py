@@ -112,6 +112,11 @@ class GalleryImage(models.Model):
     title = models.CharField(max_length=200, blank=True)
     caption = models.CharField(max_length=500, blank=True)
     image = models.ImageField(upload_to="content/gallery/%Y/%m/")
+    program = models.ForeignKey(
+        "Program", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="gallery_images",
+        help_text="Program area this photo belongs to (used by the gallery filter)",
+    )
     category = models.CharField(
         max_length=50, blank=True,
         help_text="e.g. 'education', 'healthcare', 'events'"
@@ -171,3 +176,20 @@ class FAQ(models.Model):
 
     def __str__(self):
         return self.question
+
+
+class PolicyPage(models.Model):
+    """Legal pages — privacy policy, terms, refund policy."""
+
+    slug = models.SlugField(unique=True, help_text="e.g. 'privacy-policy', 'terms', 'refund-policy'")
+    title = models.CharField(max_length=200)
+    body = models.TextField(help_text="HTML or Markdown, rendered by the frontend")
+    is_published = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["title"]
+        verbose_name = "Policy Page"
+
+    def __str__(self):
+        return self.title

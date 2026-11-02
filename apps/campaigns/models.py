@@ -22,6 +22,11 @@ class Campaign(models.Model):
     name = models.CharField(max_length=200)
     tagline = models.CharField(max_length=300, blank=True)
     description = models.TextField()
+    program = models.ForeignKey(
+        "content.Program", on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="campaigns",
+        help_text="Program area this campaign funds",
+    )
 
     # Display
     cover_image = models.ImageField(upload_to="campaigns/covers/", null=True, blank=True)

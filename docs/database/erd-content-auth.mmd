@@ -1,0 +1,118 @@
+---
+title: Bridge of Hope — content (CMS), inquiries and admin login
+---
+erDiagram
+  content_program ||--o{ content_galleryimage : "photos"
+  auth_user ||--o{ token_blacklist_outstandingtoken : "issued"
+  token_blacklist_outstandingtoken ||--o| token_blacklist_blacklistedtoken : "revoked"
+  content_program {
+    bigint id PK
+    varchar slug UK
+    varchar name
+    varchar tagline
+    text description
+    varchar icon
+    varchar cover_image
+    int display_order
+    bool is_active
+  }
+  content_galleryimage {
+    bigint id PK
+    bigint program_id FK
+    varchar title
+    varchar caption
+    varchar image
+    varchar category
+    int display_order
+    bool is_active
+  }
+  content_herosection {
+    bigint id PK
+    varchar title
+    varchar subtitle
+    varchar cta_text
+    varchar cta_link
+    varchar background_image
+    bool is_active
+  }
+  content_impactstat {
+    bigint id PK
+    varchar label
+    varchar value
+    varchar icon
+    int display_order
+    bool is_active
+  }
+  content_aboutsection {
+    bigint id PK
+    varchar section_type UK
+    varchar title
+    text content
+    varchar image
+  }
+  content_teammember {
+    bigint id PK
+    varchar name
+    varchar role
+    text bio
+    varchar photo
+    varchar linkedin
+    bool is_active
+  }
+  content_event {
+    bigint id PK
+    varchar slug UK
+    varchar title
+    varchar location
+    datetime event_date
+    varchar status
+    bool is_featured
+  }
+  content_faq {
+    bigint id PK
+    varchar question
+    text answer
+    int display_order
+    bool is_active
+  }
+  content_policypage {
+    bigint id PK
+    varchar slug UK
+    varchar title
+    text body
+    bool is_published
+  }
+  inquiries_inquiry {
+    bigint id PK
+    varchar full_name
+    varchar email
+    varchar phone
+    varchar organization
+    varchar inquiry_type
+    varchar subject
+    text message
+    varchar status
+    text admin_notes
+    datetime created_at
+  }
+  auth_user {
+    int id PK
+    varchar username UK
+    varchar email
+    varchar password "hashed"
+    bool is_staff "Admin"
+    bool is_superuser "SuperAdmin"
+    bool is_active
+    datetime last_login
+  }
+  token_blacklist_outstandingtoken {
+    bigint id PK
+    int user_id FK
+    varchar jti UK
+    datetime expires_at
+  }
+  token_blacklist_blacklistedtoken {
+    bigint id PK
+    bigint token_id FK,UK
+    datetime blacklisted_at
+  }

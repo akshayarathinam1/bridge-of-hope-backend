@@ -3,7 +3,7 @@
 from rest_framework import serializers
 from .models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
-    Program, GalleryImage, Event, FAQ,
+    Program, GalleryImage, Event, FAQ, PolicyPage,
 )
 
 
@@ -38,9 +38,11 @@ class ProgramSerializer(serializers.ModelSerializer):
 
 
 class GalleryImageSerializer(serializers.ModelSerializer):
+    program = serializers.SlugRelatedField(slug_field="slug", read_only=True)
+
     class Meta:
         model = GalleryImage
-        fields = ["id", "title", "caption", "image", "category"]
+        fields = ["id", "title", "caption", "image", "program", "category"]
 
 
 class EventSerializer(serializers.ModelSerializer):
@@ -57,3 +59,9 @@ class FAQSerializer(serializers.ModelSerializer):
     class Meta:
         model = FAQ
         fields = ["id", "question", "answer"]
+
+
+class PolicyPageSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PolicyPage
+        fields = ["slug", "title", "body", "updated_at"]

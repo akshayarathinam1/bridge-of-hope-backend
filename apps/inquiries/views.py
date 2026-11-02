@@ -8,6 +8,7 @@ from rest_framework.throttling import AnonRateThrottle
 from django.conf import settings
 from django.core.mail import EmailMessage
 
+from apps.donations.views import get_client_ip
 from .models import Inquiry
 from .serializers import InquiryCreateSerializer
 
@@ -32,10 +33,7 @@ class InquiryCreateView(generics.CreateAPIView):
     throttle_classes = [ContactThrottle]
 
     def perform_create(self, serializer):
-        x_forwarded = self.request.META.get("HTTP_X_FORWARDED_FOR")
-        ip = x_forwarded.split(",")[0].strip() if x_forwarded else self.request.META.get("REMOTE_ADDR", "")
-
-        inquiry = serializer.save(ip_address=ip)
+        inquiry = serializer.save(ip_address=get_client_ip(self.request) or None)
 
         # Email notification to admin
         try:

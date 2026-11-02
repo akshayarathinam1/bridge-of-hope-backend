@@ -31,8 +31,17 @@ urlpatterns = [
         # Receipts (80G)
         path("receipts/", include("apps.receipts.urls")),
 
+        # CMS content (public, read-only)
+        path("content/", include("apps.content.urls")),
+
+        # Contact / CSR form
+        path("inquiries/", include("apps.inquiries.urls")),
+
         # Razorpay Webhooks (no auth, signature-verified)
         path("webhooks/", include("apps.webhooks.urls")),
+
+        # Admin dashboard API (JWT, staff only)
+        path("admin/", include("apps.admin_api.urls")),
     ])),
 
     # API Schema & Docs

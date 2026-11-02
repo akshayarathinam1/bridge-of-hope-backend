@@ -6,7 +6,6 @@ Generates a professional tax receipt as a PDF in memory, then returns the bytes.
 import io
 from django.conf import settings
 from django.template.loader import render_to_string
-from weasyprint import HTML, CSS
 
 
 def generate_receipt_pdf(receipt) -> bytes:
@@ -22,6 +21,18 @@ def generate_receipt_pdf(receipt) -> bytes:
     donation = receipt.donation
     donor = donation.donor
     campaign = donation.campaign
+    # Details the donor entered for this donation (see donations.services.build_donor_snapshot);
+    # older donations without a snapshot fall back to the donor record.
+    snapshot = donation.notes.get("donor") or {}
+
+    def donor_field(name: str) -> str:
+        return snapshot.get(name) or getattr(donor, name, "") or ""
+
+    address = ", ".join(filter(None, [
+        donor_field("address_line1"), donor_field("address_line2"),
+        donor_field("city"), donor_field("state"), donor_field("pincode"),
+        donor.country,
+    ])) if snapshot else donor.full_address
 
     context = {
         # Organization
@@ -48,14 +59,18 @@ def generate_receipt_pdf(receipt) -> bytes:
         "payment_date": donation.paid_at,
 
         # Donor
-        "donor_name": donor.full_name,
-        "donor_email": donor.email,
-        "donor_phone": donor.phone,
-        "donor_address": donor.full_address,
-        "donor_pan": donor.pan_number or "Not provided",
+        "donor_name": donor_field("full_name"),
+        "donor_email": donor_field("email"),
+        "donor_phone": donor_field("phone"),
+        "donor_address": address,
+        "donor_pan": donor_field("pan_number") or "Not provided",
     }
 
     html_string = render_to_string("receipts/80g_receipt.html", context)
+
+    # Imported here: WeasyPrint needs system libraries (Pango/GTK) that only the
+    # receipt worker must have installed.
+    from weasyprint import HTML
 
     # Generate PDF in memory
     pdf_bytes = HTML(

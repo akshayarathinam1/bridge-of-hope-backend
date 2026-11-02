@@ -1,0 +1,25 @@
+---
+title: Bridge of Hope — all application tables and relationships
+---
+erDiagram
+  content_program ||--o{ campaigns_campaign : "funds"
+  content_program ||--o{ content_galleryimage : "photos"
+  campaigns_campaign ||--o{ campaigns_presetamount : "offers"
+  campaigns_campaign ||--o{ donations_donation : "receives"
+  campaigns_campaign ||--o{ donations_subscription : "receives"
+  donors_donor ||--o{ donations_donation : "makes"
+  donors_donor ||--o{ donations_subscription : "holds"
+  donations_subscription |o--o{ donations_donation : "billing cycles"
+  donations_donation ||--o| receipts_receipt : "gets 80G"
+  auth_user ||--o{ token_blacklist_outstandingtoken : "issued"
+  token_blacklist_outstandingtoken ||--o| token_blacklist_blacklistedtoken : "revoked"
+  donations_paymentevent
+  receipts_receiptcounter
+  inquiries_inquiry
+  content_herosection
+  content_impactstat
+  content_aboutsection
+  content_teammember
+  content_event
+  content_faq
+  content_policypage

@@ -119,6 +119,35 @@ def create_subscription(plan_id: str, total_count: int = 120) -> dict:
     return response.json()
 
 
+def create_refund(payment_id: str, amount_paise: int, reason: str = "") -> dict:
+    """
+    Refund a captured payment (full or partial).
+
+    The donation row is NOT updated here — the refund is applied once, by
+    refund id, through apps.donations.services.apply_refund.
+    """
+    response = requests.post(
+        f"{RAZORPAY_BASE_URL}/payments/{payment_id}/refund",
+        json={"amount": amount_paise, "notes": {"reason": reason or "Admin-initiated refund"}},
+        headers=_auth_header(),
+        timeout=10,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
+def cancel_subscription(subscription_id: str, cancel_at_cycle_end: bool = False) -> dict:
+    """Cancel a Razorpay subscription."""
+    response = requests.post(
+        f"{RAZORPAY_BASE_URL}/subscriptions/{subscription_id}/cancel",
+        json={"cancel_at_cycle_end": 1 if cancel_at_cycle_end else 0},
+        headers=_auth_header(),
+        timeout=10,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 # ---------------------------------------------------------------------------
 # Signature verification — stdlib only, no external deps
 # ---------------------------------------------------------------------------

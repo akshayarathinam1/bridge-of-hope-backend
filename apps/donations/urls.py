@@ -14,4 +14,7 @@ urlpatterns = [
 
     # Step 3 (subscription): Verify subscription payment signature
     path("verify-subscription/", views.VerifySubscriptionView.as_view(), name="verify-subscription"),
+
+    # Step 5: Thank-you page — payment + receipt status
+    path("<uuid:pk>/status/", views.DonationStatusView.as_view(), name="donation-status"),
 ]

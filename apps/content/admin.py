@@ -3,8 +3,15 @@
 from django.contrib import admin
 from .models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
-    Program, GalleryImage, Event, FAQ,
+    Program, GalleryImage, Event, FAQ, PolicyPage,
 )
+
+
+@admin.register(PolicyPage)
+class PolicyPageAdmin(admin.ModelAdmin):
+    list_display = ["title", "slug", "is_published", "updated_at"]
+    list_editable = ["is_published"]
+    prepopulated_fields = {"slug": ("title",)}
 
 
 @admin.register(HeroSection)

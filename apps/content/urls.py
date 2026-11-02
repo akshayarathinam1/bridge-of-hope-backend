@@ -16,4 +16,6 @@ urlpatterns = [
     path("events/", views.EventListView.as_view(), name="event-list"),
     path("events/<slug:slug>/", views.EventDetailView.as_view(), name="event-detail"),
     path("faqs/", views.FAQListView.as_view(), name="faqs"),
+    path("pages/<slug:slug>/", views.PolicyPageDetailView.as_view(), name="page-detail"),
+    path("site-info/", views.SiteInfoView.as_view(), name="site-info"),
 ]

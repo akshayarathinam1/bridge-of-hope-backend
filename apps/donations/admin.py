@@ -1,12 +1,10 @@
 """Donations admin."""
 
-import requests
-from base64 import b64encode
-
-from django.conf import settings
 from django.contrib import admin
 from django.utils.html import format_html
 from .models import Donation, Subscription, PaymentEvent
+from .razorpay_client import create_refund
+from .services import apply_refund
 
 
 @admin.register(Donation)
@@ -77,22 +75,12 @@ class DonationAdmin(admin.ModelAdmin):
 
     @admin.action(description="Refund selected donations via Razorpay")
     def issue_refund(self, request, queryset):
-        """Issue refunds via Razorpay REST API directly."""
-        credentials = f"{settings.RAZORPAY_KEY_ID}:{settings.RAZORPAY_KEY_SECRET}"
-        auth_header = {"Authorization": f"Basic {b64encode(credentials.encode()).decode()}"}
+        """Issue full refunds via Razorpay. Recorded once per refund id (the webhook may also report it)."""
         refunded = 0
         for donation in queryset.filter(status=Donation.Status.PAID):
             try:
-                resp = requests.post(
-                    f"https://api.razorpay.com/v1/payments/{donation.razorpay_payment_id}/refund",
-                    json={"amount": donation.amount_paise, "notes": {"reason": "Admin-initiated refund"}},
-                    headers=auth_header,
-                    timeout=10,
-                )
-                resp.raise_for_status()
-                donation.status = Donation.Status.REFUNDED
-                donation.refunded_paise = donation.amount_paise
-                donation.save(update_fields=["status", "refunded_paise", "updated_at"])
+                refund = create_refund(donation.razorpay_payment_id, donation.amount_paise)
+                apply_refund(donation.pk, refund["id"], refund.get("amount", donation.amount_paise))
                 refunded += 1
             except Exception as e:
                 self.message_user(request, f"Refund failed for {donation.id}: {e}", level="error")
