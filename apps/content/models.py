@@ -28,11 +28,25 @@ class HeroSection(models.Model):
 
 
 class ImpactStat(models.Model):
-    """Homepage impact counters (e.g. 500+ Children Educated)."""
+    """
+    Homepage impact counters (e.g. 500+ Children Educated).
+
+    Icon naming convention — use one of these exact strings so the
+    frontend can map it to the correct React icon component:
+        FiSmile  |  FiBookOpen  |  FiHeart  |  FiAward
+        FiUsers  |  FiActivity  |  FiHome   |  FiStar
+    """
 
     label = models.CharField(max_length=100, help_text="e.g. 'Children Educated'")
     value = models.CharField(max_length=50, help_text="e.g. '500+' or '₹12L'")
-    icon = models.CharField(max_length=100, blank=True, help_text="Emoji or icon class")
+    icon = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text=(
+            "React icon name — use: FiSmile | FiBookOpen | FiHeart | FiAward | "
+            "FiUsers | FiActivity | FiHome | FiStar"
+        ),
+    )
     display_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
 
@@ -106,8 +120,46 @@ class Program(models.Model):
         return self.name
 
 
+class ProgramStat(models.Model):
+    """
+    Impact statistics displayed on each program page and the donate page.
+    Up to 3 stats per program are shown on the frontend.
+
+    Example:
+        value = "4,800+"   label = "Students Supported"
+        value = "42"       label = "Partner Schools"
+        value = "6,500+"   label = "Kits Delivered"
+    """
+
+    program = models.ForeignKey(
+        Program,
+        on_delete=models.CASCADE,
+        related_name="stats",
+    )
+    value = models.CharField(max_length=50, help_text="e.g. '4,800+' or '₹12L'")
+    label = models.CharField(max_length=100, help_text="e.g. 'Students Supported'")
+    display_order = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["display_order"]
+        verbose_name = "Program Stat"
+        verbose_name_plural = "Program Stats"
+
+    def __str__(self):
+        return f"{self.value} {self.label} — {self.program.name}"
+
+
 class GalleryImage(models.Model):
     """Photo gallery."""
+
+    class Category(models.TextChoices):
+        EDUCATION = "education", _("Education")
+        CHILD_CARE = "child-care", _("Child Care")
+        ELDERLY_CARE = "elderly-care", _("Elderly Care")
+        MEDICAL = "medical", _("Medical")
+        SOCIAL_SERVICE = "social-service", _("Social Service")
+        EVENTS = "events", _("Events")
+        GENERAL = "general", _("General")
 
     title = models.CharField(max_length=200, blank=True)
     caption = models.CharField(max_length=500, blank=True)
@@ -118,8 +170,10 @@ class GalleryImage(models.Model):
         help_text="Program area this photo belongs to (used by the gallery filter)",
     )
     category = models.CharField(
-        max_length=50, blank=True,
-        help_text="e.g. 'education', 'healthcare', 'events'"
+        max_length=50,
+        blank=True,
+        choices=Category.choices,
+        help_text="Category used for the gallery filter tabs on the frontend",
     )
     display_order = models.PositiveIntegerField(default=0)
     is_active = models.BooleanField(default=True)
@@ -148,6 +202,12 @@ class Event(models.Model):
     location = models.CharField(max_length=300, blank=True)
     event_date = models.DateTimeField()
     end_date = models.DateTimeField(null=True, blank=True)
+    # Human-readable time label shown on event cards, e.g. "9:00 AM – 2:00 PM"
+    time_label = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Readable time range shown on the event card, e.g. '9:00 AM – 2:00 PM'",
+    )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.UPCOMING)
     is_featured = models.BooleanField(default=False)
     registration_link = models.URLField(blank=True)
@@ -159,6 +219,21 @@ class Event(models.Model):
 
     def __str__(self):
         return self.title
+
+    @property
+    def display_time(self) -> str:
+        """
+        Returns time_label if set, otherwise derives a readable string
+        from event_date (and end_date if present).
+        """
+        if self.time_label:
+            return self.time_label
+        fmt = "%I:%M %p"
+        start = self.event_date.strftime(fmt).lstrip("0")
+        if self.end_date:
+            end = self.end_date.strftime(fmt).lstrip("0")
+            return f"{start} – {end}"
+        return start
 
 
 class FAQ(models.Model):

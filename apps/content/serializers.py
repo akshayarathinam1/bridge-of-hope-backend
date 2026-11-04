@@ -3,7 +3,7 @@
 from rest_framework import serializers
 from .models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
-    Program, GalleryImage, Event, FAQ, PolicyPage,
+    Program, ProgramStat, GalleryImage, Event, FAQ, PolicyPage,
 )
 
 
@@ -31,10 +31,28 @@ class TeamMemberSerializer(serializers.ModelSerializer):
         fields = ["id", "name", "role", "bio", "photo", "linkedin"]
 
 
+class ProgramStatSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProgramStat
+        fields = ["id", "value", "label", "display_order"]
+
+
 class ProgramSerializer(serializers.ModelSerializer):
+    """Full program detail including impact stats."""
+
+    stats = ProgramStatSerializer(many=True, read_only=True)
+
     class Meta:
         model = Program
-        fields = ["id", "slug", "name", "tagline", "description", "icon", "cover_image"]
+        fields = ["id", "slug", "name", "tagline", "description", "icon", "cover_image", "stats"]
+
+
+class ProgramListSerializer(serializers.ModelSerializer):
+    """Lightweight serializer for program listing (no stats)."""
+
+    class Meta:
+        model = Program
+        fields = ["id", "slug", "name", "tagline", "icon", "cover_image"]
 
 
 class GalleryImageSerializer(serializers.ModelSerializer):
@@ -46,12 +64,15 @@ class GalleryImageSerializer(serializers.ModelSerializer):
 
 
 class EventSerializer(serializers.ModelSerializer):
+    # Computed readable time string from time_label or event_date/end_date
+    display_time = serializers.CharField(read_only=True)
+
     class Meta:
         model = Event
         fields = [
             "id", "slug", "title", "description", "cover_image",
-            "location", "event_date", "end_date", "status",
-            "is_featured", "registration_link",
+            "location", "event_date", "end_date", "display_time",
+            "status", "is_featured", "registration_link",
         ]
 
 

@@ -3,7 +3,7 @@
 from django.contrib import admin
 from .models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
-    Program, GalleryImage, Event, FAQ, PolicyPage,
+    Program, ProgramStat, GalleryImage, Event, FAQ, PolicyPage,
 )
 
 
@@ -39,28 +39,53 @@ class TeamMemberAdmin(admin.ModelAdmin):
     ordering = ["display_order"]
 
 
+class ProgramStatInline(admin.TabularInline):
+    """Inline editor for program impact stats (shown inside the Program edit page)."""
+    model = ProgramStat
+    extra = 3
+    max_num = 6
+    fields = ["value", "label", "display_order"]
+
+
 @admin.register(Program)
 class ProgramAdmin(admin.ModelAdmin):
     list_display = ["name", "tagline", "display_order", "is_active"]
     list_editable = ["display_order", "is_active"]
     prepopulated_fields = {"slug": ("name",)}
     ordering = ["display_order"]
+    inlines = [ProgramStatInline]
 
 
 @admin.register(GalleryImage)
 class GalleryImageAdmin(admin.ModelAdmin):
-    list_display = ["title", "category", "display_order", "is_active", "uploaded_at"]
-    list_filter = ["category", "is_active"]
+    list_display = ["title", "category", "program", "display_order", "is_active", "uploaded_at"]
+    list_filter = ["category", "program", "is_active"]
     list_editable = ["display_order", "is_active"]
     ordering = ["display_order"]
 
 
 @admin.register(Event)
 class EventAdmin(admin.ModelAdmin):
-    list_display = ["title", "event_date", "status", "is_featured", "location"]
+    list_display = ["title", "event_date", "time_label", "status", "is_featured", "location"]
     list_filter = ["status", "is_featured"]
+    list_editable = ["status", "is_featured"]
     prepopulated_fields = {"slug": ("title",)}
     ordering = ["-event_date"]
+    fieldsets = (
+        (None, {
+            "fields": ("slug", "title", "description", "cover_image"),
+        }),
+        ("Date & Time", {
+            "fields": ("event_date", "end_date", "time_label"),
+            "description": (
+                "Set 'Time Label' to a readable string like '9:00 AM – 2:00 PM'. "
+                "If left blank, the time is derived automatically from Event Date and End Date."
+            ),
+        }),
+        ("Details", {
+            "fields": ("location", "status", "is_featured", "registration_link"),
+        }),
+    )
 
 
 @admin.register(FAQ)

@@ -13,8 +13,8 @@ from .models import (
 )
 from .serializers import (
     HeroSectionSerializer, ImpactStatSerializer, AboutSectionSerializer,
-    TeamMemberSerializer, ProgramSerializer, GalleryImageSerializer,
-    EventSerializer, FAQSerializer, PolicyPageSerializer,
+    TeamMemberSerializer, ProgramSerializer, ProgramListSerializer,
+    GalleryImageSerializer, EventSerializer, FAQSerializer, PolicyPageSerializer,
 )
 
 
@@ -55,17 +55,18 @@ class TeamMemberListView(generics.ListAPIView):
 
 
 class ProgramListView(generics.ListAPIView):
-    """GET /api/v1/content/programs/"""
-    serializer_class = ProgramSerializer
+    """GET /api/v1/content/programs/ — lightweight list (no stats)."""
+    serializer_class = ProgramListSerializer
     queryset = Program.objects.filter(is_active=True)
+    pagination_class = None
     permission_classes = [AllowAny]
     authentication_classes = []
 
 
 class ProgramDetailView(generics.RetrieveAPIView):
-    """GET /api/v1/content/programs/<slug>/"""
+    """GET /api/v1/content/programs/<slug>/ — full detail including stats."""
     serializer_class = ProgramSerializer
-    queryset = Program.objects.filter(is_active=True)
+    queryset = Program.objects.filter(is_active=True).prefetch_related("stats")
     lookup_field = "slug"
     permission_classes = [AllowAny]
     authentication_classes = []
@@ -73,7 +74,10 @@ class ProgramDetailView(generics.RetrieveAPIView):
 
 @extend_schema(parameters=[OpenApiParameter("program", OpenApiTypes.STR, description="Program slug")])
 class GalleryImageListView(generics.ListAPIView):
-    """GET /api/v1/content/gallery/?program=<program-slug> (or ?category=)"""
+    """
+    GET /api/v1/content/gallery/
+    Optional filters: ?program=<slug>  or  ?category=<category>
+    """
     serializer_class = GalleryImageSerializer
     filterset_fields = ["category"]
     permission_classes = [AllowAny]
@@ -87,8 +91,50 @@ class GalleryImageListView(generics.ListAPIView):
         return qs
 
 
+class GalleryCategoryListView(APIView):
+    """
+    GET /api/v1/content/gallery/categories/
+
+    Returns the list of distinct category values that have at least one
+    active gallery image, plus their human-readable labels.
+    Used by the frontend to build gallery filter tabs dynamically.
+
+    Response:
+        [
+          { "value": "education",     "label": "Education" },
+          { "value": "events",        "label": "Events" },
+          ...
+        ]
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        from .models import GalleryImage
+
+        # Build a lookup of value → label from the Category choices
+        label_map = dict(GalleryImage.Category.choices)
+
+        # Get distinct non-blank categories that have active images
+        used = (
+            GalleryImage.objects
+            .filter(is_active=True)
+            .exclude(category="")
+            .values_list("category", flat=True)
+            .distinct()
+            .order_by("category")
+        )
+
+        categories = [
+            {"value": cat, "label": label_map.get(cat, cat.replace("-", " ").title())}
+            for cat in used
+        ]
+        return Response(categories)
+
+
 class EventListView(generics.ListAPIView):
-    """GET /api/v1/content/events/"""
+    """GET /api/v1/content/events/?status=upcoming&is_featured=true"""
     serializer_class = EventSerializer
     queryset = Event.objects.all()
     filterset_fields = ["status", "is_featured"]

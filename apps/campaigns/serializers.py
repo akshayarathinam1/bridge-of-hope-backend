@@ -13,7 +13,7 @@ class PresetAmountSerializer(serializers.ModelSerializer):
 
 
 class CampaignListSerializer(serializers.ModelSerializer):
-    """Lightweight serializer for listing campaigns (cards on homepage)."""
+    """Lightweight serializer for listing campaigns (cards on homepage / featured causes)."""
 
     goal_inr = serializers.FloatField(read_only=True)
     raised_inr = serializers.FloatField(read_only=True)
@@ -23,7 +23,7 @@ class CampaignListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Campaign
         fields = [
-            "id", "slug", "name", "tagline", "cover_image", "program",
+            "id", "slug", "name", "tagline", "description", "cover_image", "program",
             "goal_inr", "raised_inr", "progress_percent",
             "donor_count", "status", "is_featured",
         ]

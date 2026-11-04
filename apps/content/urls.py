@@ -12,7 +12,9 @@ urlpatterns = [
     path("team/", views.TeamMemberListView.as_view(), name="team"),
     path("programs/", views.ProgramListView.as_view(), name="program-list"),
     path("programs/<slug:slug>/", views.ProgramDetailView.as_view(), name="program-detail"),
+    # Gallery — list must come before categories to avoid slug match conflict
     path("gallery/", views.GalleryImageListView.as_view(), name="gallery"),
+    path("gallery/categories/", views.GalleryCategoryListView.as_view(), name="gallery-categories"),
     path("events/", views.EventListView.as_view(), name="event-list"),
     path("events/<slug:slug>/", views.EventDetailView.as_view(), name="event-detail"),
     path("faqs/", views.FAQListView.as_view(), name="faqs"),
