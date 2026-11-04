@@ -1,9 +1,12 @@
 """
 Admin dashboard API (/api/v1/admin/).
 
-Access:
-- Admin (is_staff)          → read everything, manage campaigns, content, inquiries, receipts
-- SuperAdmin (is_superuser) → also exports, refunds, subscription cancels, user management
+Access is per capability (apps/accounts/permissions.py, mirrored in the dashboard's
+src/lib/permissions.ts):
+- Staff (is_staff)          → overview totals (no donor names), CMS content, enquiries,
+                              campaign totals (read only)
+- SuperAdmin (is_superuser) → also donations, donors, receipts, exports, refunds,
+                              campaigns, subscriptions, user management
 """
 
 import csv
@@ -26,7 +29,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.permissions import IsAdmin, IsSuperAdmin
+from apps.accounts.permissions import HasCapability, has_capability
 from apps.campaigns.models import Campaign
 from apps.content.models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
@@ -94,7 +97,7 @@ def filter_by_date(qs, request, field="created_at"):
 
 class DashboardStatsView(APIView):
     """GET /api/v1/admin/dashboard/ — KPIs, recent donations, 6-month trend."""
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("overview.totals")]
 
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request, *args, **kwargs):
@@ -129,7 +132,10 @@ class DashboardStatsView(APIView):
                     status__in=[Receipt.Status.SENT, Receipt.Status.CANCELLED]
                 ).count(),
             },
-            "recent_donations": s.AdminDonationListSerializer(recent, many=True).data,
+            "recent_donations": (
+                s.AdminDonationListSerializer(recent, many=True).data
+                if has_capability(request.user, "donations.view") else []
+            ),
             "monthly_trend": [
                 {
                     "month": m["month"].strftime("%b %Y") if m["month"] else "Unknown",
@@ -148,7 +154,7 @@ class DashboardStatsView(APIView):
 class AdminDonationListView(generics.ListAPIView):
     """GET /api/v1/admin/donations/ — ?status=&frequency=&campaign__slug=&from_date=&to_date=&search="""
     serializer_class = s.AdminDonationListSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     filterset_fields = ["status", "frequency", "campaign__slug"]
     search_fields = ["donor__full_name", "donor__email", "donor__phone", "razorpay_order_id", "razorpay_payment_id"]
     ordering_fields = ["created_at", "paid_at", "amount_paise"]
@@ -162,13 +168,13 @@ class AdminDonationListView(generics.ListAPIView):
 class AdminDonationDetailView(generics.RetrieveAPIView):
     """GET /api/v1/admin/donations/<uuid>/"""
     serializer_class = s.AdminDonationDetailSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     queryset = Donation.objects.select_related("donor", "campaign", "receipt")
 
 
 class AdminDonationExportView(APIView):
     """GET /api/v1/admin/donations/export/ — CSV, same filters as the list. SuperAdmin only."""
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("donations.export")]
 
     @extend_schema(
         parameters=[
@@ -211,7 +217,7 @@ class AdminDonationRefundView(generics.GenericAPIView):
     Full or partial refund via Razorpay. SuperAdmin only.
     A short lock blocks double-clicks; the refund is recorded once by refund id.
     """
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("transactions.refund")]
     serializer_class = s.AdminRefundSerializer
     queryset = Donation.objects.all()
 
@@ -271,7 +277,7 @@ class AdminDonationRefundView(generics.GenericAPIView):
 class AdminSubscriptionListView(generics.ListAPIView):
     """GET /api/v1/admin/subscriptions/"""
     serializer_class = s.AdminSubscriptionSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("subscriptions.manage")]
     filterset_fields = ["status", "campaign__slug"]
     search_fields = ["donor__full_name", "donor__email", "razorpay_subscription_id"]
     ordering_fields = ["created_at", "amount_paise", "paid_cycles"]
@@ -281,7 +287,7 @@ class AdminSubscriptionListView(generics.ListAPIView):
 
 class AdminSubscriptionCancelView(generics.GenericAPIView):
     """POST /api/v1/admin/subscriptions/<uuid>/cancel/ — SuperAdmin only."""
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("subscriptions.manage")]
     queryset = Subscription.objects.all()
 
     @ACTION_SCHEMA
@@ -332,7 +338,7 @@ def donors_with_totals(request):
 class AdminDonorListView(generics.ListAPIView):
     """GET /api/v1/admin/donors/ — ?city=&state=&wants_updates=&has_pan=&search="""
     serializer_class = s.AdminDonorListSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     filterset_fields = ["wants_updates", "city", "state"]
     search_fields = ["full_name", "email", "phone", "pan_number"]
     ordering_fields = ["created_at", "full_name", "total_paise"]
@@ -345,7 +351,7 @@ class AdminDonorListView(generics.ListAPIView):
 class AdminDonorDetailView(generics.RetrieveAPIView):
     """GET /api/v1/admin/donors/<id>/ — profile + donation history."""
     serializer_class = s.AdminDonorDetailSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
 
     def get_queryset(self):
         return donors_with_totals(self.request)
@@ -353,7 +359,7 @@ class AdminDonorDetailView(generics.RetrieveAPIView):
 
 class AdminDonorExportView(APIView):
     """GET /api/v1/admin/donors/export/ — CSV. SuperAdmin only."""
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("donations.export")]
 
     @extend_schema(
         parameters=[OpenApiParameter("has_pan", OpenApiTypes.BOOL)],
@@ -386,7 +392,7 @@ class AdminDonorExportView(APIView):
 class AdminReceiptListView(generics.ListAPIView):
     """GET /api/v1/admin/receipts/ — ?financial_year=&status=&search="""
     serializer_class = s.AdminReceiptSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     filterset_fields = ["financial_year", "status"]
     search_fields = ["receipt_number", "donation__donor__full_name", "donation__donor__email", "sent_to_email"]
     ordering_fields = ["created_at", "sequence_number"]
@@ -397,13 +403,13 @@ class AdminReceiptListView(generics.ListAPIView):
 class AdminReceiptDetailView(generics.RetrieveAPIView):
     """GET /api/v1/admin/receipts/<id>/"""
     serializer_class = s.AdminReceiptSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     queryset = Receipt.objects.select_related("donation__donor", "donation__campaign")
 
 
 class AdminReceiptDownloadView(generics.GenericAPIView):
     """GET /api/v1/admin/receipts/<id>/download/"""
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.view")]
     queryset = Receipt.objects.all()
 
     @extend_schema(responses={
@@ -419,7 +425,7 @@ class AdminReceiptActionView(generics.GenericAPIView):
     POST /api/v1/admin/receipts/<id>/resend/      — email the receipt again
     POST /api/v1/admin/receipts/<id>/regenerate/  — rebuild the PDF (same number) and email it
     """
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("donations.manage")]
     queryset = Receipt.objects.all()
     receipt_action = "resend"
 
@@ -454,7 +460,7 @@ class AdminCampaignViewSet(viewsets.ModelViewSet):
     /api/v1/admin/campaigns/<id>/ — read, update, delete (only campaigns without donations)
     """
     serializer_class = s.AdminCampaignSerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("overview.totals", write="campaigns.manage")]
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     filterset_fields = ["status", "is_featured", "program__slug"]
     search_fields = ["name", "slug", "tagline"]
@@ -481,7 +487,7 @@ class AdminInquiryViewSet(viewsets.ModelViewSet):
     /api/v1/admin/inquiries/<id>/ — read, PATCH status / admin_notes
     """
     serializer_class = s.AdminInquirySerializer
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("enquiries.manage")]
     http_method_names = ["get", "patch", "head", "options"]
     filterset_fields = ["status", "inquiry_type"]
     search_fields = ["full_name", "email", "organization", "subject"]
@@ -496,7 +502,7 @@ class AdminInquiryViewSet(viewsets.ModelViewSet):
 
 class ContentViewSet(viewsets.ModelViewSet):
     """Full CRUD for one CMS model. Accepts JSON or multipart (image uploads)."""
-    permission_classes = [IsAdmin]
+    permission_classes = [HasCapability("content.manage")]
     parser_classes = [JSONParser, MultiPartParser, FormParser]
     pagination_class = None
 
@@ -528,7 +534,7 @@ AdminPolicyPageViewSet = content_viewset(PolicyPage, s.AdminPolicyPageSerializer
 class AdminUserListCreateView(generics.ListCreateAPIView):
     """GET/POST /api/v1/admin/users/ — dashboard users (Admin and SuperAdmin)."""
     serializer_class = s.AdminUserSerializer
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("admins.manage")]
     search_fields = ["username", "email", "first_name", "last_name"]
     filterset_fields = ["is_active", "is_superuser"]
 
@@ -539,7 +545,7 @@ class AdminUserListCreateView(generics.ListCreateAPIView):
 class AdminUserDetailView(generics.RetrieveUpdateAPIView):
     """GET/PUT/PATCH /api/v1/admin/users/<id>/"""
     serializer_class = s.AdminUserSerializer
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("admins.manage")]
     http_method_names = ["get", "put", "patch", "head", "options"]
 
     def get_queryset(self):
@@ -556,7 +562,7 @@ class AdminUserActiveView(generics.GenericAPIView):
     PATCH /api/v1/admin/users/<id>/deactivate/
     PATCH /api/v1/admin/users/<id>/activate/
     """
-    permission_classes = [IsSuperAdmin]
+    permission_classes = [HasCapability("admins.manage")]
     activate = False
 
     def get_queryset(self):

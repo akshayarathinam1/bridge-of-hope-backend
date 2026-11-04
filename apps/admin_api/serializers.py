@@ -284,7 +284,8 @@ AdminPolicyPageSerializer = content_serializer(PolicyPage)
 # ---------------------------------------------------------------------------
 
 class AdminUserSerializer(serializers.ModelSerializer):
-    role = serializers.ChoiceField(choices=["admin", "superadmin"])
+    # Write-only: User has no `role` attribute, so reading it would crash; to_representation adds it.
+    role = serializers.ChoiceField(choices=["admin", "superadmin"], write_only=True)
     password = serializers.CharField(write_only=True, required=False)
 
     class Meta:

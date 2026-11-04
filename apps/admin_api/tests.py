@@ -1,4 +1,4 @@
-"""Tests for the admin dashboard API: roles, refunds, exports, CRUD."""
+"""Tests for the admin dashboard API: role capabilities, refunds, exports, CRUD."""
 
 from unittest import mock
 
@@ -35,14 +35,64 @@ class AdminApiTests(TestCase):
         self.client.force_authenticate(User.objects.create_user("plain", "p@example.com", "x"))
         self.assertEqual(self.client.get(url).status_code, 403)
 
-    def test_admin_reads_but_cannot_export_or_refund(self):
+    def test_staff_get_totals_but_no_donor_data(self):
         self.client.force_authenticate(self.admin)
-        self.assertEqual(self.client.get(reverse("admin_api:dashboard")).status_code, 200)
-        self.assertEqual(self.client.get(reverse("admin_api:donation-list")).status_code, 200)
-        self.assertEqual(self.client.get(reverse("admin_api:donation-export")).status_code, 403)
-        self.assertEqual(
-            self.client.post(reverse("admin_api:donation-refund", args=[self.donation.pk])).status_code, 403
-        )
+        response = self.client.get(reverse("admin_api:dashboard"))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["kpis"]["total_raised_inr"], 500)
+        self.assertEqual(response.data["recent_donations"], [])
+        self.assertNotIn(self.donor.email, response.content.decode())
+
+        self.client.force_authenticate(self.superadmin)
+        recent = self.client.get(reverse("admin_api:dashboard")).data["recent_donations"]
+        self.assertEqual(len(recent), 1)
+
+    def test_staff_are_refused_donor_finance_and_governance_endpoints(self):
+        donation, donor = [self.donation.pk], [self.donor.pk]
+        refused = [
+            ("get", "donation-list", []), ("get", "donation-detail", donation),
+            ("get", "donation-export", []), ("post", "donation-refund", donation),
+            ("get", "donor-list", []), ("get", "donor-detail", donor), ("get", "donor-export", []),
+            ("get", "receipt-list", []), ("get", "receipt-detail", [1]), ("get", "receipt-download", [1]),
+            ("post", "receipt-resend", [1]), ("post", "receipt-regenerate", [1]),
+            ("get", "subscription-list", []), ("post", "subscription-cancel", [self.donation.pk]),
+            ("post", "campaign-list", []), ("patch", "campaign-detail", [self.campaign.pk]),
+            ("delete", "campaign-detail", [self.campaign.pk]),
+            ("get", "user-list", []), ("patch", "user-deactivate", [self.superadmin.pk]),
+        ]
+        self.client.force_authenticate(self.admin)
+        for method, name, args in refused:
+            with self.subTest(endpoint=name, method=method):
+                response = getattr(self.client, method)(reverse(f"admin_api:{name}", args=args), {}, format="json")
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.data["message"], "SuperAdmin access required.")
+        self.donation.refresh_from_db()
+        self.assertEqual(self.donation.status, Donation.Status.PAID)
+
+    def test_staff_manage_content_enquiries_and_read_campaign_totals(self):
+        self.client.force_authenticate(self.admin)
+        for name in ["content-program-list", "content-gallery-list", "content-hero-list", "content-about-list",
+                     "content-team-list", "content-impact-stat-list", "inquiry-list", "campaign-list"]:
+            with self.subTest(endpoint=name):
+                self.assertEqual(self.client.get(reverse(f"admin_api:{name}")).status_code, 200)
+        created = self.client.post(reverse("admin_api:content-faq-list"), {"question": "Q?", "answer": "A."}, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+
+    def test_superadmin_reaches_every_area(self):
+        self.client.force_authenticate(self.superadmin)
+        for name in ["dashboard", "donation-list", "donor-list", "receipt-list", "subscription-list",
+                     "user-list", "campaign-list", "content-program-list", "inquiry-list"]:
+            with self.subTest(endpoint=name):
+                self.assertEqual(self.client.get(reverse(f"admin_api:{name}")).status_code, 200)
+        users = self.client.get(reverse("admin_api:user-list")).data["results"]
+        self.assertEqual({u["username"]: u["role"] for u in users}, {"admin": "admin", "root": "superadmin"})
+
+    def test_capability_names_are_checked(self):
+        from apps.accounts.permissions import CAPABILITIES, HasCapability
+
+        with self.assertRaises(ValueError):
+            HasCapability("donations.veiw")
+        self.assertLess(CAPABILITIES["admin"], CAPABILITIES["superadmin"])
 
     def test_export_neutralises_formula_injection(self):
         self.client.force_authenticate(self.superadmin)
@@ -76,7 +126,7 @@ class AdminApiTests(TestCase):
         self.assertEqual(ok.data["user"]["role"], "admin")
 
     def test_campaign_crud_with_presets(self):
-        self.client.force_authenticate(self.admin)
+        self.client.force_authenticate(self.superadmin)
         response = self.client.post(reverse("admin_api:campaign-list"), {
             "slug": "elder-care", "name": "Elder care", "description": "x", "goal_inr": 5000,
             "preset_amounts": [{"amount_inr": 500, "label": "A meal"}],
