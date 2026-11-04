@@ -189,3 +189,23 @@ class SiteInfoView(APIView):
             "registration_12a": settings.ORG_12A_REG_NO,
             "darpan_id": settings.ORG_DARPAN_ID,
         })
+
+
+class ContentVersionView(APIView):
+    """
+    GET /api/v1/content/version/ → {"version": <int>}
+    Changes whenever website content is saved or deleted (apps/content/signals.py). Open pages on
+    the public site poll this every few seconds and re-render when it changes. A cache read, so it
+    isn't throttled.
+    """
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        from .signals import content_version
+
+        response = Response({"version": content_version()})
+        response["Cache-Control"] = "no-store"
+        return response

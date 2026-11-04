@@ -19,8 +19,9 @@ STAFF_CAPABILITIES = frozenset({
 })
 
 CAPABILITIES = {
-    "admin": STAFF_CAPABILITIES,
+    "admin": STAFF_CAPABILITIES | {"volunteers.manage"},
     "superadmin": STAFF_CAPABILITIES | {
+        "volunteers.manage",     # volunteer applications from the site's Get Involved form
         "donations.view",        # donations, donors, receipts: anything with donor PII
         "donations.manage",      # resend / regenerate receipts
         "donations.export",      # donation and donor CSVs

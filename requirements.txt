@@ -6,7 +6,7 @@
 setuptools>=70.0.0
 
 # Core Framework
-Django==5.1.4
+Django==5.2.19
 djangorestframework==3.15.2
 django-cors-headers==4.6.0
 
@@ -22,12 +22,15 @@ djangorestframework-simplejwt==5.3.1
 
 # Celery (Background Tasks)
 celery==5.4.0
-django-celery-beat==2.7.0
+django-celery-beat==2.9.0
 redis==5.2.1
 
 # Razorpay Payment Gateway (via direct REST API — no PyPI package needed)
 # razorpay API calls implemented in apps/donations/razorpay_client.py using requests
 requests>=2.31.0
+
+# Email (Resend API — sign-in codes)
+resend==2.51.0
 
 # PDF Generation (80G Receipts)
 WeasyPrint==62.3

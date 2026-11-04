@@ -113,18 +113,6 @@ class AdminApiTests(TestCase):
         self.donation.refresh_from_db()
         self.assertEqual(self.donation.status, Donation.Status.REFUNDED)
 
-    def test_login_only_issues_tokens_to_dashboard_users(self):
-        User.objects.create_user("plain", "p@example.com", "pass-12345-word")
-        self.admin.set_password("pass-12345-word")
-        self.admin.save()
-        url = reverse("accounts:token_obtain_pair")
-        self.assertEqual(
-            self.client.post(url, {"username": "plain", "password": "pass-12345-word"}).status_code, 401
-        )
-        ok = self.client.post(url, {"username": "admin", "password": "pass-12345-word"})
-        self.assertEqual(ok.status_code, 200)
-        self.assertEqual(ok.data["user"]["role"], "admin")
-
     def test_campaign_crud_with_presets(self):
         self.client.force_authenticate(self.superadmin)
         response = self.client.post(reverse("admin_api:campaign-list"), {
@@ -151,6 +139,47 @@ class AdminApiTests(TestCase):
         self.assertEqual(kpis["donations_inr"], {"value": 400, "this_month": 400, "last_month": 0})
         self.assertEqual(kpis["donors"]["this_month"], 1)
         self.assertEqual(kpis["successful_transactions"]["value"], 1)
+
+    def test_dashboard_overview_counts(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from apps.content.models import ImpactStat
+
+        ImpactStat.objects.create(label="Children Educated", value="500+", icon="FiSmile")
+        User.objects.create_user("gone", "g@example.com", "x", is_staff=True, is_active=False)
+        old_donor = Donor.objects.create(full_name="Old", email="o@example.com")
+        Donation.objects.create(donor=old_donor, campaign=self.campaign, amount_paise=1000, status=Donation.Status.PAID,
+                                razorpay_order_id="order_old", paid_at=timezone.now() - timedelta(days=400))
+        self.donation.paid_at = timezone.now()
+        self.donation.save()
+        self.client.force_authenticate(self.superadmin)
+        overview = self.client.get(reverse("admin_api:dashboard")).data["overview"]
+        self.assertEqual(overview["total_children"], {"value": "500+", "label": "Children Educated"})
+        self.assertEqual(overview["staff_members"], 1)  # active Staff only; Super Admins and inactive excluded
+        self.assertEqual(overview["active_donors"], 1)  # the 400-day-old donor doesn't count
+
+    def test_dashboard_alerts_and_activity(self):
+        from django.utils import timezone
+
+        self.donation.paid_at = timezone.now()
+        self.donation.save()
+        Donation.objects.create(donor=self.donor, campaign=self.campaign, amount_paise=20000,
+                                status=Donation.Status.FAILED, razorpay_order_id="order_f", failure_reason="Card declined")
+        self.client.force_authenticate(self.superadmin)
+        data = self.client.get(reverse("admin_api:dashboard")).data
+        self.assertEqual([a["kind"] for a in data["alerts"]], ["payment_failed"])
+        self.assertEqual(data["alerts"][0]["title"], "1 payment failed this week")
+        kinds = [a["kind"] for a in data["activity"]]
+        self.assertIn("donation", kinds)
+        self.assertIn("payment_failed", kinds)
+        self.assertEqual(next(a for a in data["activity"] if a["kind"] == "donation")["title"].split(" donated ")[1], "₹500")
+
+        self.client.force_authenticate(self.admin)  # Staff: no donor names, no payment alerts
+        data = self.client.get(reverse("admin_api:dashboard")).data
+        self.assertEqual(data["alerts"], [])
+        self.assertNotIn("donation", [a["kind"] for a in data["activity"]])
 
     def test_trend_has_a_row_for_every_month(self):
         self.client.force_authenticate(self.admin)
@@ -203,15 +232,6 @@ class AdminApiTests(TestCase):
                                     {"image": gif, "program": "", "title": "General"}, format="multipart")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertIsNone(response.data["program"])
-
-    def test_login_with_email(self):
-        self.admin.set_password("pass-12345-word")
-        self.admin.save()
-        url = reverse("accounts:token_obtain_pair")
-        ok = self.client.post(url, {"email": "A@example.com", "password": "pass-12345-word"})
-        self.assertEqual(ok.status_code, 200, ok.data)
-        self.assertIn("password_changed_at", ok.data["user"])
-        self.assertEqual(self.client.post(url, {"email": "nobody@example.com", "password": "x"}).status_code, 401)
 
     def test_superadmin_cannot_deactivate_self(self):
         self.client.force_authenticate(self.superadmin)

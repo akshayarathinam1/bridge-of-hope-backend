@@ -188,6 +188,13 @@ FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/
 PRODUCTION_FRONTEND_URL = config("PRODUCTION_FRONTEND_URL", default="https://bh-foundations.vercel.app").rstrip("/")
 ADMIN_URL = config("ADMIN_URL", default="http://localhost:3001").rstrip("/")
 
+# After website content is saved, Django asks the public site to refresh at once
+# (apps/content/signals.py). Empty URL = off; the site then catches up within 60 seconds.
+# Never on during tests, so the suite doesn't call a running dev server.
+import sys  # noqa: E402
+PUBLIC_SITE_REVALIDATE_URL = "" if "test" in sys.argv else config("PUBLIC_SITE_REVALIDATE_URL", default="")
+REVALIDATE_SECRET = config("REVALIDATE_SECRET", default="")
+
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
     [FRONTEND_URL, PRODUCTION_FRONTEND_URL, ADMIN_URL]
     + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())
@@ -224,13 +231,18 @@ CACHES = {
 # ---------------------------------------------------------------------------
 # Email (Resend)
 # ---------------------------------------------------------------------------
+# Sign-in codes go through the Resend API (apps/accounts/mailer.py). Other emails (receipts,
+# enquiries) still use Django's EMAIL_BACKEND below, which is Resend SMTP with the same key.
+RESEND_API_KEY = config("RESEND_API_KEY", default="")
+SEND_EMAIL_VIA_RESEND = config("SEND_EMAIL_VIA_RESEND", default=bool(RESEND_API_KEY), cast=bool)
+
 EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
 EMAIL_HOST = "smtp.resend.com"
 EMAIL_PORT = 465
 EMAIL_USE_SSL = True
 EMAIL_HOST_USER = "resend"
-EMAIL_HOST_PASSWORD = config("RESEND_API_KEY", default="")
-DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="receipts@bhfoundations.com")
+EMAIL_HOST_PASSWORD = RESEND_API_KEY
+DEFAULT_FROM_EMAIL = config("DEFAULT_FROM_EMAIL", default="Bridge of Hope <info@bhfoundations.com>")
 ADMIN_EMAIL = config("ADMIN_EMAIL", default="admin@bhfoundations.com")
 
 # ---------------------------------------------------------------------------
@@ -277,7 +289,7 @@ SPECTACULAR_SETTINGS = {
     "DESCRIPTION": (
         "## Backend API for Bridge of Hope Foundation\n\n"
         "### Authentication\n"
-        "1. `POST /api/v1/auth/token/` → copy the `access` token\n"
+        "1. `POST /api/v1/auth/otp/request/` with your email, then `POST /api/v1/auth/2fa/verify/` with the emailed code → copy the `access` token\n"
         "2. Click **Authorize** (🔒) above → paste the token only (Swagger adds `Bearer` for you)\n"
         "3. All protected endpoints are now unlocked\n\n"
         "### Sections\n"
@@ -297,7 +309,7 @@ SPECTACULAR_SETTINGS = {
                 "type": "http",
                 "scheme": "bearer",
                 "bearerFormat": "JWT",
-                "description": "Get a token from POST /api/v1/auth/token/ and paste only the token (no 'Bearer' prefix)",
+                "description": "Get a token from POST /api/v1/auth/2fa/verify/ and paste only the token (no 'Bearer' prefix)",
             }
         }
     },

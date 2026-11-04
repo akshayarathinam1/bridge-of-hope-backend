@@ -20,4 +20,5 @@ urlpatterns = [
     path("faqs/", views.FAQListView.as_view(), name="faqs"),
     path("pages/<slug:slug>/", views.PolicyPageDetailView.as_view(), name="page-detail"),
     path("site-info/", views.SiteInfoView.as_view(), name="site-info"),
+    path("version/", views.ContentVersionView.as_view(), name="content-version"),
 ]

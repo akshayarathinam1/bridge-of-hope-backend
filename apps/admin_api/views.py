@@ -11,7 +11,7 @@ src/lib/permissions.ts):
 
 import csv
 import logging
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
@@ -122,6 +122,60 @@ def kpi(qs, date_field, value, this_month: date, aggregate=None):
     return {"value": value, "this_month": in_month(this_month), "last_month": in_month(last_month)}
 
 
+def inr(paise: int) -> str:
+    """50000 → '₹500'; Indian digit grouping is left to the dashboard."""
+    rupees = paise / 100
+    return f"₹{rupees:,.0f}" if rupees == int(rupees) else f"₹{rupees:,.2f}"
+
+
+def dashboard_alerts(request) -> list[dict]:
+    """Things a Super Admin should act on, most urgent first. Empty when all is well."""
+    alerts = []
+    week_ago = timezone.now() - timedelta(days=7)
+    if has_capability(request.user, "donations.view"):
+        failed = Donation.objects.filter(status=Donation.Status.FAILED, created_at__gte=week_ago).count()
+        if failed:
+            alerts.append({"kind": "payment_failed", "tone": "danger", "href": "/donations",
+                           "title": f"{failed} payment{'s' if failed != 1 else ''} failed this week",
+                           "body": "Donors may need help finishing their gift. Check the failure reasons under Donations."})
+    if has_capability(request.user, "subscriptions.manage"):
+        halted = Subscription.objects.filter(status=Subscription.Status.HALTED).count()
+        if halted:
+            alerts.append({"kind": "subscription_halted", "tone": "danger", "href": "/subscriptions",
+                           "title": f"{halted} monthly donation{'s' if halted != 1 else ''} stopped",
+                           "body": "Razorpay halted these after repeated failed charges. Ask the donor to update their payment method."})
+    if has_capability(request.user, "enquiries.manage"):
+        waiting = Inquiry.objects.filter(status=Inquiry.Status.NEW)                                  .exclude(inquiry_type=Inquiry.InquiryType.VOLUNTEER)
+        oldest = waiting.order_by("created_at").first()
+        if oldest and oldest.created_at < timezone.now() - timedelta(days=2):
+            count = waiting.count()
+            alerts.append({"kind": "enquiries_waiting", "tone": "pending", "href": "/enquiries",
+                           "title": f"{count} contact enquir{'ies' if count != 1 else 'y'} waiting for a reply",
+                           "body": f"The oldest arrived {timezone.localtime(oldest.created_at):%d %b}."})
+    return alerts
+
+
+def dashboard_activity(request, limit: int = 8) -> list[dict]:
+    """The latest donations, failed payments and enquiries, newest first."""
+    items = []
+    if has_capability(request.user, "donations.view"):
+        for d in Donation.objects.filter(status__in=SUCCESSFUL, paid_at__isnull=False)                                  .select_related("donor", "campaign").order_by("-paid_at")[:limit]:
+            name = "Anonymous donor" if d.is_anonymous else d.donor.full_name
+            items.append({"kind": "donation", "at": d.paid_at, "href": f"/donations?open={d.pk}",
+                          "title": f"{name} donated {inr(d.amount_paise)}",
+                          "body": d.campaign.name if d.campaign_id else "General fund"})
+        for d in Donation.objects.filter(status=Donation.Status.FAILED).select_related("donor").order_by("-created_at")[:limit]:
+            items.append({"kind": "payment_failed", "at": d.created_at, "href": f"/donations?open={d.pk}",
+                          "title": f"Payment of {inr(d.amount_paise)} failed",
+                          "body": d.failure_reason or "No reason given by Razorpay."})
+    if has_capability(request.user, "enquiries.manage"):
+        for e in Inquiry.objects.exclude(inquiry_type=Inquiry.InquiryType.VOLUNTEER).order_by("-created_at")[:limit]:
+            items.append({"kind": "enquiry", "at": e.created_at, "href": f"/enquiries?open={e.pk}",
+                          "title": f"New enquiry from {e.full_name}", "body": e.subject})
+    items.sort(key=lambda item: item["at"], reverse=True)
+    return items[:limit]
+
+
 class DashboardStatsView(APIView):
     """GET /api/v1/admin/dashboard/ — KPIs with month-on-month figures, recent donations and enquiries."""
     permission_classes = [HasCapability("overview.totals")]
@@ -143,6 +197,16 @@ class DashboardStatsView(APIView):
         subs = Subscription.objects.all()
         active = subs.filter(status=Subscription.Status.ACTIVE).count()
 
+        # Super Admin overview cards. Children come from the homepage impact counter Staff edit
+        # under Site text (e.g. "500+ Children Educated"); there are no per-child records.
+        children = ImpactStat.objects.filter(is_active=True, label__icontains="child").order_by("display_order", "pk").first()
+        year_ago = timezone.now() - timedelta(days=365)
+        overview = {
+            "total_children": {"value": children.value, "label": children.label} if children else None,
+            "staff_members": User.objects.filter(is_active=True, is_staff=True, is_superuser=False).count(),
+            "active_donors": paid.filter(paid_at__gte=year_ago).values("donor").distinct().count(),
+        }
+
         recent = paid.select_related("donor", "campaign", "receipt").order_by("-paid_at", "-created_at")[:5]
         enquiries = Inquiry.objects.order_by("-created_at")[:3]
 
@@ -153,6 +217,9 @@ class DashboardStatsView(APIView):
                 "successful_transactions": kpi(paid, "paid_at", paid.count(), this_month),
                 "active_monthly": kpi(subs, "created_at", active, this_month),
             },
+            "overview": overview,
+            "alerts": dashboard_alerts(request),
+            "activity": dashboard_activity(request),
             "recent_donations": (
                 s.AdminDonationListSerializer(recent, many=True).data
                 if has_capability(request.user, "donations.view") else []
@@ -561,7 +628,7 @@ class AdminCampaignViewSet(viewsets.ModelViewSet):
 
 class AdminInquiryViewSet(viewsets.ModelViewSet):
     """
-    /api/v1/admin/inquiries/ — list (?status=&inquiry_type=&search=)
+    /api/v1/admin/inquiries/ — list (?status=&inquiry_type=&exclude_inquiry_type=&search=)
     /api/v1/admin/inquiries/<id>/ — read, PATCH status / admin_notes, DELETE
     """
     serializer_class = s.AdminInquirySerializer
@@ -572,6 +639,15 @@ class AdminInquiryViewSet(viewsets.ModelViewSet):
     ordering_fields = ["created_at", "status"]
     ordering = ["-created_at"]
     queryset = Inquiry.objects.all()
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        # Contact messages and volunteer applications share this table; the admin's
+        # Contact Enquiries inbox passes ?exclude_inquiry_type=volunteer.
+        excluded = self.request.query_params.get("exclude_inquiry_type")
+        if excluded:
+            qs = qs.exclude(inquiry_type=excluded)
+        return qs
 
 
 # ---------------------------------------------------------------------------

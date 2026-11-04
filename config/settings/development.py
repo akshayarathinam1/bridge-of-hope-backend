@@ -14,8 +14,10 @@ DATABASES = {
     }
 }
 
-# Use console email in development
+# Use console email in development: sign-in codes are printed in the runserver log.
+# Set SEND_EMAIL_VIA_RESEND=True in .env (with RESEND_API_KEY) to email them for real.
 EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+SEND_EMAIL_VIA_RESEND = config("SEND_EMAIL_VIA_RESEND", default=False, cast=bool)  # noqa: F405
 
 # Use in-memory cache in development (no Redis required)
 CACHES = {

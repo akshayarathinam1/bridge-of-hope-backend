@@ -21,12 +21,74 @@ PROGRAMS = [
     ("medical-support", "Medical Support", "Treatment no family should go without", "🩺", 18_00_000),
     ("social-services", "Social Services", "Food, shelter and relief where it is needed", "🌱", 10_00_000),
 ]
+# Program page text from the public site's original pages. Programs are only created with it:
+# after that the dashboard owns the text, so re-running the seed doesn't overwrite edits.
+PROGRAM_PAGE_TEXT = {
+    "education": (
+        "Every Child Deserves a Chance to Learn.",
+        "Education opens doors to opportunity, confidence, and a brighter future. We aim to support "
+        "children in accessing learning opportunities and building a strong foundation for life.",
+    ),
+    "child-orphan-care": (
+        "Every Child Deserves Care and Compassion.",
+        "Every child deserves to feel safe, valued, and supported. We aim to support children in need by "
+        "focusing on their well-being, essential needs, and opportunities for a better future.",
+    ),
+    "elderly-care": (
+        "Every Elder Deserves Dignity and Respect.",
+        "Older adults deserve care, comfort, and companionship. We aim to support elderly people in need "
+        "and promote a life filled with dignity, respect, and compassion.",
+    ),
+    "medical-support": (
+        "Healthcare Is a Need, Not a Privilege.",
+        "Access to healthcare can make a meaningful difference in people's lives. We aim to support "
+        "individuals and families facing medical difficulties through essential assistance and community "
+        "health initiatives.",
+    ),
+    "social-services": (
+        "A Small Act of Kindness Can Create Lasting Change.",
+        "A helping hand can bring hope when it matters most. Through social service, we aim to support "
+        "individuals and families facing challenges and contribute to stronger, more caring communities.",
+    ),
+}
+# About page text from the public site's original page (Site text → About page in the dashboard).
+# Paragraphs are separated by a blank line; Values is one "Name: description" line per value.
+ABOUT_PAGE_TEXT = {
+    "story": (
+        "Building a Better Tomorrow, Together",
+        "At Bridge of Hope, we believe that every person deserves the opportunity to live with dignity, "
+        "hope, and purpose.\n\n"
+        "We work to support individuals and communities through education, child care, senior citizen "
+        "support, medical assistance, and social service initiatives. Our aim is not only to provide "
+        "immediate support, but also to create opportunities that can help people move towards a better future.",
+    ),
+    "mission": (
+        "Turning Compassion Into Action",
+        "Our mission is to serve people and communities in need by creating opportunities, providing "
+        "essential support, and working towards a more caring and inclusive society.",
+    ),
+    "vision": (
+        "A Future Filled With Hope",
+        "We envision a society where every child has access to education, every senior citizen can live "
+        "with dignity, and people facing difficult circumstances can find the support they need.",
+    ),
+    "values": (
+        "Our Values",
+        "Compassion: We listen, understand, and respond with empathy to people facing difficult circumstances.\n"
+        "Dignity: Every person we serve deserves respect, regardless of their circumstances.\n"
+        "Integrity: We believe trust is built through honesty, responsibility, and transparency.\n"
+        "Service: We are committed to putting people and communities at the heart of everything we do.\n"
+        "Community: Lasting change happens when people come together. We believe everyone has a role to play.",
+    ),
+}
 PRESETS_INR = [(500, "", False), (1000, "", True), (2500, "", False), (5000, "", False)]
 
 DEV_USERS = [
     # username, email, password, is_superuser
     ("dev_superadmin", "superadmin@example.test", "Hope-dev-super-2026", True),
     ("dev_staff", "staff@example.test", "Hope-dev-staff-2026", False),
+    # Akshaya's own Super Admin login for local development.
+    ("akshaya", "rathinamakshaya4@gmail.com", "Hope-fekAyysMy4GK", True),
 ]
 
 
@@ -42,10 +104,11 @@ class Command(BaseCommand):
             raise CommandError("Refusing to seed outside DEBUG.")
 
         for order, (slug, name, tagline, icon, goal_inr) in enumerate(PROGRAMS):
-            program, _ = Program.objects.update_or_create(
+            page_tagline, page_description = PROGRAM_PAGE_TEXT[slug]
+            program, _ = Program.objects.get_or_create(
                 slug=slug,
-                defaults={"name": name, "tagline": tagline, "icon": icon, "display_order": order,
-                          "description": f"{name} programs run by Bridge of Hope Foundation."},
+                defaults={"name": name, "tagline": page_tagline, "icon": icon, "display_order": order,
+                          "description": page_description},
             )
             campaign, created = Campaign.objects.get_or_create(
                 slug=slug,
@@ -70,9 +133,9 @@ class Command(BaseCommand):
                                                  ("2,000+", "Medical camps patients"), ("15", "Years of service")]):
             ImpactStat.objects.get_or_create(label=label, defaults={"value": value, "display_order": order})
         for section in AboutSection.SectionType:
+            title, content = ABOUT_PAGE_TEXT[section.value]
             AboutSection.objects.get_or_create(
-                section_type=section.value,
-                defaults={"title": section.label, "content": f"{section.label} — edit this in the dashboard."},
+                section_type=section.value, defaults={"title": title, "content": content},
             )
         FAQ.objects.get_or_create(
             question="Is my donation tax-deductible?",
