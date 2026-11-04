@@ -26,23 +26,49 @@ User = get_user_model()
 # Donations / subscriptions
 # ---------------------------------------------------------------------------
 
+ANONYMOUS_NAME = "Anonymous donor"
+
+# Donation.status → the dashboard's transaction status
+TRANSACTION_STATUS = {
+    Donation.Status.CREATED: "pending",
+    Donation.Status.PAID: "success",
+    Donation.Status.FAILED: "failed",
+    Donation.Status.REFUNDED: "refunded",
+    Donation.Status.PARTIALLY_REFUNDED: "partially_refunded",
+}
+
+
+def mask_pan(pan: str) -> str:
+    """ABCDE1234F → ABC••••34F. The full PAN never leaves the backend through the dashboard API."""
+    if not pan:
+        return ""
+    return f"{pan[:3]}{'•' * 4}{pan[-3:]}" if len(pan) > 6 else "•" * len(pan)
+
+
 class AdminDonationListSerializer(serializers.ModelSerializer):
-    donor_name = serializers.CharField(source="donor.full_name", read_only=True)
-    donor_email = serializers.CharField(source="donor.email", read_only=True)
+    """List rows. Anonymous donors are masked here (and everywhere except the detail view)."""
+    donor_name = serializers.SerializerMethodField()
+    donor_email = serializers.SerializerMethodField()
     campaign_name = serializers.CharField(source="campaign.name", read_only=True)
     campaign_slug = serializers.CharField(source="campaign.slug", read_only=True)
     amount_inr = serializers.FloatField(read_only=True)
     refunded_inr = serializers.FloatField(read_only=True)
+    transaction_id = serializers.CharField(source="id", read_only=True)
     receipt_number = serializers.SerializerMethodField()
 
     class Meta:
         model = Donation
         fields = [
-            "id", "donor_name", "donor_email", "campaign_name", "campaign_slug",
+            "id", "donor_name", "donor_email", "is_anonymous", "campaign_name", "campaign_slug",
             "amount_inr", "refunded_inr", "frequency", "status",
-            "razorpay_order_id", "razorpay_payment_id", "receipt_number",
-            "created_at", "paid_at",
+            "transaction_id", "receipt_number", "created_at", "paid_at",
         ]
+
+    def get_donor_name(self, obj) -> str:
+        return ANONYMOUS_NAME if obj.is_anonymous else obj.donor.full_name
+
+    def get_donor_email(self, obj) -> str:
+        return "" if obj.is_anonymous else obj.donor.email
 
     def get_receipt_number(self, obj) -> str | None:
         receipt = getattr(obj, "receipt", None)
@@ -61,30 +87,52 @@ class AdminReceiptSummarySerializer(serializers.ModelSerializer):
 
 
 class AdminDonorSummarySerializer(serializers.ModelSerializer):
+    pan_masked = serializers.SerializerMethodField()
+
     class Meta:
         model = Donor
-        fields = ["id", "full_name", "email", "phone", "pan_number", "city", "state"]
+        fields = ["id", "full_name", "email", "phone", "pan_masked", "city", "state"]
+
+    def get_pan_masked(self, obj) -> str:
+        return mask_pan(obj.pan_number)
 
 
 class AdminDonationDetailSerializer(AdminDonationListSerializer):
+    """Detail: the real donor (needed for the 80G receipt), plus subscription, receipt and payment."""
     donor = AdminDonorSummarySerializer(read_only=True)
-    donor_details_at_checkout = serializers.SerializerMethodField()
+    subscription = serializers.SerializerMethodField()
     receipt = serializers.SerializerMethodField()
+    transaction = serializers.SerializerMethodField()
 
     class Meta(AdminDonationListSerializer.Meta):
-        fields = AdminDonationListSerializer.Meta.fields + [
-            "donor", "donor_details_at_checkout", "subscription",
-            "razorpay_subscription_id", "campaign_total_updated",
-            "ip_address", "user_agent", "receipt", "updated_at",
-        ]
+        fields = AdminDonationListSerializer.Meta.fields + ["donor", "subscription", "receipt", "transaction"]
 
-    def get_donor_details_at_checkout(self, obj) -> dict:
-        return obj.notes.get("donor", {})
+    def get_donor_name(self, obj) -> str:
+        return obj.donor.full_name
+
+    def get_donor_email(self, obj) -> str:
+        return obj.donor.email
+
+    @extend_schema_field(serializers.DictField(allow_null=True))
+    def get_subscription(self, obj):
+        sub = obj.subscription
+        return {"id": str(sub.id), "status": sub.status, "paid_cycles": sub.paid_cycles} if sub else None
 
     @extend_schema_field(AdminReceiptSummarySerializer(allow_null=True))
     def get_receipt(self, obj):
         receipt = getattr(obj, "receipt", None)
         return AdminReceiptSummarySerializer(receipt).data if receipt else None
+
+    @extend_schema_field(serializers.DictField())
+    def get_transaction(self, obj):
+        return {
+            "id": str(obj.id),
+            "razorpay_order_id": obj.razorpay_order_id or "",
+            "razorpay_payment_id": obj.razorpay_payment_id or "",
+            "method": obj.payment_method or None,
+            "status": TRANSACTION_STATUS[obj.status],
+            "paid_at": obj.paid_at,
+        }
 
 
 class AdminRefundSerializer(serializers.Serializer):
@@ -257,11 +305,31 @@ class AdminInquirySerializer(serializers.ModelSerializer):
 # Content (CMS)
 # ---------------------------------------------------------------------------
 
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+
+
+class ContentModelSerializer(serializers.ModelSerializer):
+    """CMS serializer: rejects images over 10 MB on every ImageField."""
+
+    def validate(self, attrs):
+        for name, value in attrs.items():
+            if isinstance(self.fields.get(name), serializers.ImageField) and value and value.size > MAX_IMAGE_BYTES:
+                raise serializers.ValidationError({name: "Images must be 10 MB or smaller."})
+        return attrs
+
+
+class OptionalSlugField(serializers.SlugRelatedField):
+    """A slug relation where "" (what multipart forms send for "none") means null."""
+
+    def to_internal_value(self, data):
+        return None if data in ("", None) else super().to_internal_value(data)
+
+
 def content_serializer(model_class, extra_fields=None):
     """Build a full read/write ModelSerializer for a CMS model."""
     attrs = {"Meta": type("Meta", (), {"model": model_class, "fields": "__all__"})}
     attrs.update(extra_fields or {})
-    return type(f"Admin{model_class.__name__}Serializer", (serializers.ModelSerializer,), attrs)
+    return type(f"Admin{model_class.__name__}Serializer", (ContentModelSerializer,), attrs)
 
 
 AdminHeroSectionSerializer = content_serializer(HeroSection)
@@ -270,7 +338,7 @@ AdminAboutSectionSerializer = content_serializer(AboutSection)
 AdminTeamMemberSerializer = content_serializer(TeamMember)
 AdminProgramSerializer = content_serializer(Program)
 AdminGalleryImageSerializer = content_serializer(GalleryImage, {
-    "program": serializers.SlugRelatedField(
+    "program": OptionalSlugField(
         slug_field="slug", queryset=Program.objects.all(), required=False, allow_null=True,
     ),
 })

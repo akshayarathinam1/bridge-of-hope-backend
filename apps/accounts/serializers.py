@@ -13,20 +13,42 @@ User = get_user_model()
 
 class UserProfileSerializer(serializers.ModelSerializer):
     role = serializers.SerializerMethodField()
+    password_changed_at = serializers.SerializerMethodField()
 
     class Meta:
         model = User
-        fields = ["id", "username", "email", "first_name", "last_name", "role", "last_login", "date_joined"]
+        fields = ["id", "username", "email", "first_name", "last_name", "role", "last_login", "date_joined",
+                  "password_changed_at"]
         read_only_fields = fields
 
     def get_role(self, obj) -> str:
         return user_role(obj)
 
+    def get_password_changed_at(self, obj) -> str | None:
+        return None  # Not stored yet; comes with the accounts profile model (contract §9)
+
 
 class DashboardTokenObtainPairSerializer(TokenObtainPairSerializer):
-    """Login for the admin dashboard: only Admin/SuperAdmin accounts get tokens."""
+    """
+    Login for the admin dashboard: only Admin/SuperAdmin accounts get tokens.
+    Accepts {email, password} (what the dashboard sends) or {username, password}.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields[self.username_field].required = False
+        self.fields["email"] = serializers.EmailField(write_only=True, required=False)
 
     def validate(self, attrs):
+        email = attrs.pop("email", None)
+        if email and not attrs.get(self.username_field):
+            user = User.objects.filter(email__iexact=email).first()
+            if user is None:
+                # Same 401 and message as a wrong password, so emails can't be probed
+                raise AuthenticationFailed(self.error_messages["no_active_account"], "no_active_account")
+            attrs[self.username_field] = user.get_username()
+        if not attrs.get(self.username_field):
+            raise serializers.ValidationError({"email": "This field is required."})
         data = super().validate(attrs)
         if not (self.user.is_staff or self.user.is_superuser):
             raise AuthenticationFailed("This account does not have dashboard access.")

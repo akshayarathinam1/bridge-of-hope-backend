@@ -49,6 +49,13 @@ class Donation(models.Model):
     # Payment details
     frequency = models.CharField(max_length=10, choices=Frequency.choices, default=Frequency.ONE_TIME)
     status = models.CharField(max_length=25, choices=Status.choices, default=Status.CREATED)
+    is_anonymous = models.BooleanField(
+        default=False,
+        help_text="Donor asked to stay anonymous: hidden from lists, reports and the dashboard",
+    )
+    # From the Razorpay payment entity (payment.captured / payment.failed webhooks)
+    payment_method = models.CharField(max_length=20, blank=True, help_text="upi, card, netbanking, wallet")
+    failure_reason = models.CharField(max_length=500, blank=True)
 
     # Razorpay identifiers
     razorpay_order_id = models.CharField(max_length=100, unique=True, db_index=True, blank=True, null=True)

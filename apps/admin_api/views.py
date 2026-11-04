@@ -11,19 +11,21 @@ src/lib/permissions.ts):
 
 import csv
 import logging
-from datetime import timedelta
+from datetime import date
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, F, Min, Q, Sum
 from django.db.models.functions import TruncMonth
+from django_filters.rest_framework import DjangoFilterBackend
 from django.http import HttpResponse
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import generics, status, viewsets
 from rest_framework.exceptions import ValidationError
+from rest_framework.filters import OrderingFilter
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
@@ -95,73 +97,149 @@ def filter_by_date(qs, request, field="created_at"):
 # Dashboard
 # ---------------------------------------------------------------------------
 
+SUCCESSFUL = [Donation.Status.PAID, Donation.Status.PARTIALLY_REFUNDED, Donation.Status.REFUNDED]
+
+
+def month_start(day: date) -> date:
+    return day.replace(day=1)
+
+
+def add_months(day: date, n: int) -> date:
+    """First day of the month n months after day's month (n may be negative)."""
+    index = day.year * 12 + day.month - 1 + n
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def kpi(qs, date_field, value, this_month: date, aggregate=None):
+    """{value, this_month, last_month} for a queryset bucketed by the month of date_field."""
+    aggregate = aggregate or Count("pk")
+    last_month = add_months(this_month, -1)
+
+    def in_month(start):
+        return qs.filter(**{f"{date_field}__date__gte": start, f"{date_field}__date__lt": add_months(start, 1)}) \
+                 .aggregate(v=aggregate)["v"] or 0
+
+    return {"value": value, "this_month": in_month(this_month), "last_month": in_month(last_month)}
+
+
 class DashboardStatsView(APIView):
-    """GET /api/v1/admin/dashboard/ — KPIs, recent donations, 6-month trend."""
+    """GET /api/v1/admin/dashboard/ — KPIs with month-on-month figures, recent donations and enquiries."""
     permission_classes = [HasCapability("overview.totals")]
 
     @extend_schema(responses={200: OpenApiTypes.OBJECT})
     def get(self, request, *args, **kwargs):
-        paid = Donation.objects.filter(
-            status__in=[Donation.Status.PAID, Donation.Status.PARTIALLY_REFUNDED, Donation.Status.REFUNDED]
-        )
-        totals = paid.aggregate(
-            raised=Sum("amount_paise"), refunded=Sum("refunded_paise"), count=Count("id"),
-        )
-        net_raised_paise = (totals["raised"] or 0) - (totals["refunded"] or 0)
+        paid = Donation.objects.filter(status__in=SUCCESSFUL)
+        this_month = month_start(timezone.localdate())
+        net = Sum(F("amount_paise") - F("refunded_paise"))
+
+        donations = kpi(paid, "paid_at", (paid.aggregate(v=net)["v"] or 0), this_month, aggregate=net)
+        donations = {k: round(v / 100, 2) for k, v in donations.items()}
+
+        # A donor counts in the month of their first successful donation
+        first_gifts = Donor.objects.annotate(first_paid=Min("donations__paid_at", filter=Q(donations__status__in=SUCCESSFUL))) \
+                                   .filter(first_paid__isnull=False)
+        donors = kpi(first_gifts, "first_paid", first_gifts.count(), this_month)
+
+        subs = Subscription.objects.all()
+        active = subs.filter(status=Subscription.Status.ACTIVE).count()
 
         recent = paid.select_related("donor", "campaign", "receipt").order_by("-paid_at", "-created_at")[:5]
-
-        six_months_ago = timezone.now() - timedelta(days=180)
-        monthly = (
-            paid.filter(paid_at__gte=six_months_ago)
-            .annotate(month=TruncMonth("paid_at"))
-            .values("month")
-            .annotate(total_paise=Sum("amount_paise"), count=Count("id"))
-            .order_by("month")
-        )
+        enquiries = Inquiry.objects.order_by("-created_at")[:3]
 
         return Response({
             "kpis": {
-                "total_raised_inr": round(net_raised_paise / 100, 2),
-                "total_donations_count": totals["count"] or 0,
-                "total_donors_count": Donor.objects.count(),
-                "active_campaigns_count": Campaign.objects.filter(status=Campaign.Status.ACTIVE).count(),
-                "active_subscriptions_count": Subscription.objects.filter(status=Subscription.Status.ACTIVE).count(),
-                "new_inquiries_count": Inquiry.objects.filter(status=Inquiry.Status.NEW).count(),
-                "pending_receipts_count": Receipt.objects.exclude(
-                    status__in=[Receipt.Status.SENT, Receipt.Status.CANCELLED]
-                ).count(),
+                "donations_inr": donations,
+                "donors": donors,
+                "successful_transactions": kpi(paid, "paid_at", paid.count(), this_month),
+                "active_monthly": kpi(subs, "created_at", active, this_month),
             },
             "recent_donations": (
                 s.AdminDonationListSerializer(recent, many=True).data
                 if has_capability(request.user, "donations.view") else []
             ),
-            "monthly_trend": [
-                {
-                    "month": m["month"].strftime("%b %Y") if m["month"] else "Unknown",
-                    "total_inr": round((m["total_paise"] or 0) / 100, 2),
-                    "count": m["count"],
-                }
-                for m in monthly
-            ],
+            "recent_enquiries": (
+                s.AdminInquirySerializer(enquiries, many=True).data
+                if has_capability(request.user, "enquiries.manage") else []
+            ),
         })
+
+
+class DashboardTrendView(APIView):
+    """
+    GET /api/v1/admin/dashboard/trend/?from_date=&to_date=
+    One row per calendar month in the range (default: the last 6 months), empty months as zero.
+    """
+    permission_classes = [HasCapability("overview.totals")]
+
+    @extend_schema(parameters=DATE_FILTERS, responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        try:
+            to_date = date.fromisoformat(request.query_params.get("to_date") or today.isoformat())
+            from_date = date.fromisoformat(
+                request.query_params.get("from_date") or add_months(month_start(today), -5).isoformat()
+            )
+        except ValueError:
+            raise ValidationError({"from_date": "Use YYYY-MM-DD dates."})
+        if from_date > to_date:
+            raise ValidationError({"from_date": "from_date must be on or before to_date."})
+
+        buckets = {
+            row["month"].date() if hasattr(row["month"], "date") else row["month"]: row
+            for row in Donation.objects.filter(
+                status__in=SUCCESSFUL, paid_at__date__gte=from_date, paid_at__date__lte=to_date,
+            ).annotate(month=TruncMonth("paid_at")).values("month")
+             .annotate(total_paise=Sum(F("amount_paise") - F("refunded_paise")), count=Count("id"))
+        }
+
+        rows, month = [], month_start(from_date)
+        while month <= to_date:
+            row = buckets.get(month, {})
+            rows.append({
+                "month": month.strftime("%Y-%m"),
+                "label": month.strftime("%b %Y"),
+                "total_inr": round((row.get("total_paise") or 0) / 100, 2),
+                "count": row.get("count", 0),
+            })
+            month = add_months(month, 1)
+        return Response(rows)
 
 
 # ---------------------------------------------------------------------------
 # Donations
 # ---------------------------------------------------------------------------
 
+def search_donations(qs, term: str):
+    """
+    Search by donor name/email (never matching a donor who chose to stay anonymous), donation UUID
+    or its first 8 characters, and Razorpay order/payment IDs.
+    """
+    term = (term or "").strip()
+    if not term:
+        return qs
+    visible = Q(is_anonymous=False) & (Q(donor__full_name__icontains=term) | Q(donor__email__icontains=term))
+    by_id = Q(razorpay_order_id__icontains=term) | Q(razorpay_payment_id__icontains=term)
+    if len(term) >= 8 and all(c in "0123456789abcdef-" for c in term.lower()):
+        by_id |= Q(id__istartswith=term)  # Django's UUID lookups ignore dashes on every database
+    return qs.filter(visible | by_id)
+
+
 class AdminDonationListView(generics.ListAPIView):
     """GET /api/v1/admin/donations/ — ?status=&frequency=&campaign__slug=&from_date=&to_date=&search="""
     serializer_class = s.AdminDonationListSerializer
     permission_classes = [HasCapability("donations.view")]
+    filter_backends = [DjangoFilterBackend, OrderingFilter]  # search is done by search_donations
     filterset_fields = ["status", "frequency", "campaign__slug"]
-    search_fields = ["donor__full_name", "donor__email", "donor__phone", "razorpay_order_id", "razorpay_payment_id"]
     ordering_fields = ["created_at", "paid_at", "amount_paise"]
     ordering = ["-created_at"]
 
+    @extend_schema(parameters=[OpenApiParameter("search", OpenApiTypes.STR), *DATE_FILTERS])
+    def get(self, request, *args, **kwargs):
+        return super().get(request, *args, **kwargs)
+
     def get_queryset(self):
         qs = Donation.objects.select_related("donor", "campaign", "receipt")
+        qs = search_donations(qs, self.request.query_params.get("search"))
         return filter_by_date(qs, self.request)
 
 
@@ -484,11 +562,11 @@ class AdminCampaignViewSet(viewsets.ModelViewSet):
 class AdminInquiryViewSet(viewsets.ModelViewSet):
     """
     /api/v1/admin/inquiries/ — list (?status=&inquiry_type=&search=)
-    /api/v1/admin/inquiries/<id>/ — read, PATCH status / admin_notes
+    /api/v1/admin/inquiries/<id>/ — read, PATCH status / admin_notes, DELETE
     """
     serializer_class = s.AdminInquirySerializer
     permission_classes = [HasCapability("enquiries.manage")]
-    http_method_names = ["get", "patch", "head", "options"]
+    http_method_names = ["get", "patch", "delete", "head", "options"]
     filterset_fields = ["status", "inquiry_type"]
     search_fields = ["full_name", "email", "organization", "subject"]
     ordering_fields = ["created_at", "status"]

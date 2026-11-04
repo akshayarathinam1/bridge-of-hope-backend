@@ -5,6 +5,7 @@ All environments (development, production) inherit from this file.
 
 from pathlib import Path
 from datetime import timedelta
+import dj_database_url
 from decouple import config, Csv
 
 # ---------------------------------------------------------------------------
@@ -98,20 +99,15 @@ WSGI_APPLICATION = "config.wsgi.application"
 # ---------------------------------------------------------------------------
 # Database (PostgreSQL)
 # ---------------------------------------------------------------------------
+# Render (and most hosts) hand out a single DATABASE_URL.
 DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": config("DB_NAME", default="bridge_of_hope"),
-        "USER": config("DB_USER", default="postgres"),
-        "PASSWORD": config("DB_PASSWORD", default=""),
-        "HOST": config("DB_HOST", default="localhost"),
-        "PORT": config("DB_PORT", default="5432"),
-        "CONN_MAX_AGE": 60,
-        "OPTIONS": {
-            "connect_timeout": 10,
-        },
-    }
+    "default": dj_database_url.config(
+        default=config("DATABASE_URL", default="postgres://postgres@localhost:5432/bridge_of_hope"),
+        conn_max_age=60,
+        conn_health_checks=True,
+    )
 }
+DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 10
 
 # ---------------------------------------------------------------------------
 # Password Validation
@@ -187,12 +183,19 @@ SIMPLE_JWT = {
 # ---------------------------------------------------------------------------
 # CORS
 # ---------------------------------------------------------------------------
-CORS_ALLOWED_ORIGINS = [
-    "https://bh-foundations.vercel.app",
-    "http://localhost:3000",
-    "http://127.0.0.1:3000",
-]
+# Public site and admin dashboard. Their URLs are also used to build links in emails.
+FRONTEND_URL = config("FRONTEND_URL", default="http://localhost:3000").rstrip("/")
+PRODUCTION_FRONTEND_URL = config("PRODUCTION_FRONTEND_URL", default="https://bh-foundations.vercel.app").rstrip("/")
+ADMIN_URL = config("ADMIN_URL", default="http://localhost:3001").rstrip("/")
+
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
+    [FRONTEND_URL, PRODUCTION_FRONTEND_URL, ADMIN_URL]
+    + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())
+))
 CORS_ALLOW_CREDENTIALS = True
+# The public site sends an Idempotency-Key header with create-order.
+from corsheaders.defaults import default_headers  # noqa: E402
+CORS_ALLOW_HEADERS = (*default_headers, "idempotency-key")
 
 # ---------------------------------------------------------------------------
 # Celery

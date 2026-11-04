@@ -18,8 +18,7 @@ class Inquiry(models.Model):
     class Status(models.TextChoices):
         NEW = "new", _("New")
         IN_PROGRESS = "in_progress", _("In Progress")
-        RESPONDED = "responded", _("Responded")
-        CLOSED = "closed", _("Closed")
+        RESOLVED = "resolved", _("Resolved")
 
     # Sender info
     full_name = models.CharField(max_length=200)

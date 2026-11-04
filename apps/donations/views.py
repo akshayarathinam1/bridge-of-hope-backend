@@ -179,6 +179,7 @@ class CreateOrderView(generics.GenericAPIView):
                     "campaign": campaign,
                     "amount_paise": amount_paise,
                     "status": Donation.Status.CREATED,
+                    "is_anonymous": data.get("is_anonymous", False),
                     "notes": {"donor": donor_snapshot},
                     "ip_address": get_client_ip(request) or None,
                     "user_agent": request.META.get("HTTP_USER_AGENT", "")[:500],

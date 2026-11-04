@@ -44,7 +44,7 @@ class InquiryCreateView(generics.CreateAPIView):
                 f"Organization: {inquiry.organization or 'N/A'}\n"
                 f"Phone: {inquiry.phone or 'N/A'}\n\n"
                 f"Message:\n{inquiry.message}\n\n"
-                f"Admin: https://your-backend.onrender.com/bh-admin/inquiries/inquiry/{inquiry.pk}/change/"
+                f"Open in dashboard: {settings.ADMIN_URL}/enquiries?open={inquiry.pk}"
             )
             EmailMessage(
                 subject=subject,

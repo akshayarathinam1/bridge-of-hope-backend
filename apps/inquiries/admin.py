@@ -34,8 +34,7 @@ class InquiryAdmin(admin.ModelAdmin):
         colors = {
             "new": "#e74c3c",
             "in_progress": "#f39c12",
-            "responded": "#27ae60",
-            "closed": "#95a5a6",
+            "resolved": "#27ae60",
         }
         color = colors.get(obj.status, "#95a5a6")
         return format_html(

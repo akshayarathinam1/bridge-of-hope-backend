@@ -39,7 +39,7 @@ class AdminApiTests(TestCase):
         self.client.force_authenticate(self.admin)
         response = self.client.get(reverse("admin_api:dashboard"))
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.data["kpis"]["total_raised_inr"], 500)
+        self.assertEqual(response.data["kpis"]["donations_inr"]["value"], 500)
         self.assertEqual(response.data["recent_donations"], [])
         self.assertNotIn(self.donor.email, response.content.decode())
 
@@ -139,6 +139,79 @@ class AdminApiTests(TestCase):
         # Campaigns with donations cannot be deleted
         delete = self.client.delete(reverse("admin_api:campaign-detail", args=[self.campaign.pk]))
         self.assertEqual(delete.status_code, 400)
+
+    def test_dashboard_kpis_count_this_month(self):
+        from django.utils import timezone
+
+        self.donation.paid_at = timezone.now()
+        self.donation.refunded_paise = 10000
+        self.donation.save()
+        self.client.force_authenticate(self.superadmin)
+        kpis = self.client.get(reverse("admin_api:dashboard")).data["kpis"]
+        self.assertEqual(kpis["donations_inr"], {"value": 400, "this_month": 400, "last_month": 0})
+        self.assertEqual(kpis["donors"]["this_month"], 1)
+        self.assertEqual(kpis["successful_transactions"]["value"], 1)
+
+    def test_trend_has_a_row_for_every_month(self):
+        self.client.force_authenticate(self.admin)
+        url = reverse("admin_api:dashboard-trend")
+        rows = self.client.get(url, {"from_date": "2026-01-15", "to_date": "2026-04-02"}).data
+        self.assertEqual([r["month"] for r in rows], ["2026-01", "2026-02", "2026-03", "2026-04"])
+        self.assertEqual(rows[0], {"month": "2026-01", "label": "Jan 2026", "total_inr": 0, "count": 0})
+        self.assertEqual(self.client.get(url, {"from_date": "2026-05-01", "to_date": "2026-01-01"}).status_code, 400)
+
+    def test_anonymous_donors_are_masked_and_not_searchable(self):
+        self.donation.is_anonymous = True
+        self.donation.save()
+        self.donor.full_name = "Meera Iyer"
+        self.donor.pan_number = "ABCDE1234F"
+        self.donor.save()
+        self.client.force_authenticate(self.superadmin)
+        row = self.client.get(reverse("admin_api:donation-list")).data["results"][0]
+        self.assertEqual((row["donor_name"], row["donor_email"]), ("Anonymous donor", ""))
+        self.assertEqual(self.client.get(reverse("admin_api:donation-list"), {"search": "Meera"}).data["count"], 0)
+        by_id = self.client.get(reverse("admin_api:donation-list"), {"search": str(self.donation.pk)[:8]})
+        self.assertEqual(by_id.data["count"], 1)
+
+        detail = self.client.get(reverse("admin_api:donation-detail", args=[self.donation.pk])).data
+        self.assertEqual(detail["donor"]["full_name"], "Meera Iyer")
+        self.assertEqual(detail["donor"]["pan_masked"], "ABC••••34F")
+        self.assertNotIn("ABCDE1234F", str(detail))
+        self.assertEqual(detail["transaction"]["status"], "success")
+
+    def test_enquiries_can_be_deleted_and_use_new_statuses(self):
+        from apps.inquiries.models import Inquiry
+
+        inquiry = Inquiry.objects.create(full_name="A", email="a@x.com", subject="S", message="M")
+        self.client.force_authenticate(self.admin)
+        url = reverse("admin_api:inquiry-detail", args=[inquiry.pk])
+        self.assertEqual(self.client.patch(url, {"status": "resolved"}, format="json").status_code, 200)
+        self.assertEqual(self.client.patch(url, {"status": "closed"}, format="json").status_code, 400)
+        self.assertEqual(self.client.delete(url).status_code, 204)
+
+    def test_gallery_accepts_blank_program(self):
+        import io
+
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+
+        buf = io.BytesIO()
+        Image.new("RGB", (1, 1)).save(buf, "PNG")
+        gif = SimpleUploadedFile("p.png", buf.getvalue(), content_type="image/png")
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(reverse("admin_api:content-gallery-list"),
+                                    {"image": gif, "program": "", "title": "General"}, format="multipart")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIsNone(response.data["program"])
+
+    def test_login_with_email(self):
+        self.admin.set_password("pass-12345-word")
+        self.admin.save()
+        url = reverse("accounts:token_obtain_pair")
+        ok = self.client.post(url, {"email": "A@example.com", "password": "pass-12345-word"})
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertIn("password_changed_at", ok.data["user"])
+        self.assertEqual(self.client.post(url, {"email": "nobody@example.com", "password": "x"}).status_code, 401)
 
     def test_superadmin_cannot_deactivate_self(self):
         self.client.force_authenticate(self.superadmin)

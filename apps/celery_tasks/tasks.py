@@ -120,7 +120,7 @@ def send_admin_notification(donation_id: str):
         f"Payment ID: {donation.razorpay_payment_id}\n"
         f"Receipt:   {getattr(donation, 'receipt', None) and donation.receipt.receipt_number}\n"
         f"Time:      {donation.paid_at}\n\n"
-        f"Admin panel: https://your-backend.onrender.com/bh-admin/donations/donation/"
+        f"Open in dashboard: {settings.ADMIN_URL}/donations?open={donation.id}"
     )
 
     email = EmailMessage(

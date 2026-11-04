@@ -26,6 +26,7 @@ class CreateOrderSerializer(serializers.Serializer):
     pincode = serializers.CharField(max_length=10, required=False, allow_blank=True)
     pan_number = serializers.CharField(max_length=10, required=False, allow_blank=True)
     wants_updates = serializers.BooleanField(default=True)
+    is_anonymous = serializers.BooleanField(default=False, help_text="Hide the donor's name in public and staff views")
 
     # Donation details
     amount = serializers.IntegerField(

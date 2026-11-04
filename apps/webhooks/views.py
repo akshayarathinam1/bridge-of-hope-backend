@@ -172,8 +172,12 @@ class RazorpayWebhookView(APIView):
         if donation.status in (Donation.Status.CREATED, Donation.Status.FAILED):
             donation.status = Donation.Status.PAID
             donation.razorpay_payment_id = razorpay_payment_id
+            donation.payment_method = payment.get("method") or ""
+            donation.failure_reason = ""
             donation.paid_at = donation.paid_at or timezone.now()
-            donation.save(update_fields=["status", "razorpay_payment_id", "paid_at", "updated_at"])
+            donation.save(update_fields=[
+                "status", "razorpay_payment_id", "payment_method", "failure_reason", "paid_at", "updated_at",
+            ])
 
         if donation.status == Donation.Status.PAID:
             add_to_campaign_total(donation)
@@ -189,7 +193,13 @@ class RazorpayWebhookView(APIView):
             Donation.objects.filter(
                 razorpay_order_id=razorpay_order_id,
                 status=Donation.Status.CREATED,
-            ).update(status=Donation.Status.FAILED, updated_at=timezone.now())
+            ).update(
+                status=Donation.Status.FAILED,
+                razorpay_payment_id=payment.get("id"),
+                payment_method=payment.get("method") or "",
+                failure_reason=(payment.get("error_description") or "")[:500],
+                updated_at=timezone.now(),
+            )
             logger.info("payment.failed recorded for order %s", razorpay_order_id)
 
     def _handle_subscription_charged(self, payload: dict):

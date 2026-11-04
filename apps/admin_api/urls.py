@@ -22,6 +22,7 @@ router.register("content/pages", views.AdminPolicyPageViewSet, basename="content
 
 urlpatterns = [
     path("dashboard/", views.DashboardStatsView.as_view(), name="dashboard"),
+    path("dashboard/trend/", views.DashboardTrendView.as_view(), name="dashboard-trend"),
 
     # Donations
     path("donations/", views.AdminDonationListView.as_view(), name="donation-list"),
