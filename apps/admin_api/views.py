@@ -14,6 +14,7 @@ import logging
 from datetime import date, timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.db.models import Count, F, Min, Q, Sum
@@ -32,6 +33,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasCapability, has_capability
+from apps.accounts.welcome import display_name, send_welcome_email
 from apps.campaigns.models import Campaign
 from apps.content.models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
@@ -108,6 +110,24 @@ def add_months(day: date, n: int) -> date:
     """First day of the month n months after day's month (n may be negative)."""
     index = day.year * 12 + day.month - 1 + n
     return date(index // 12, index % 12 + 1, 1)
+
+
+def financial_year_start(day: date) -> date:
+    """1 April of the Indian financial year (April–March) that day falls in."""
+    return date(day.year if day.month >= 4 else day.year - 1, 4, 1)
+
+
+def date_range(request, default_from: date) -> tuple[date, date]:
+    """from_date / to_date query params (YYYY-MM-DD); to_date defaults to today. 400 when invalid."""
+    params = request.query_params
+    try:
+        to_date = date.fromisoformat(params.get("to_date") or timezone.localdate().isoformat())
+        from_date = date.fromisoformat(params.get("from_date") or default_from.isoformat())
+    except ValueError:
+        raise ValidationError({"from_date": "Use YYYY-MM-DD dates."})
+    if from_date > to_date:
+        raise ValidationError({"from_date": "from_date must be on or before to_date."})
+    return from_date, to_date
 
 
 def kpi(qs, date_field, value, this_month: date, aggregate=None):
@@ -197,16 +217,6 @@ class DashboardStatsView(APIView):
         subs = Subscription.objects.all()
         active = subs.filter(status=Subscription.Status.ACTIVE).count()
 
-        # Super Admin overview cards. Children come from the homepage impact counter Staff edit
-        # under Site text (e.g. "500+ Children Educated"); there are no per-child records.
-        children = ImpactStat.objects.filter(is_active=True, label__icontains="child").order_by("display_order", "pk").first()
-        year_ago = timezone.now() - timedelta(days=365)
-        overview = {
-            "total_children": {"value": children.value, "label": children.label} if children else None,
-            "staff_members": User.objects.filter(is_active=True, is_staff=True, is_superuser=False).count(),
-            "active_donors": paid.filter(paid_at__gte=year_ago).values("donor").distinct().count(),
-        }
-
         recent = paid.select_related("donor", "campaign", "receipt").order_by("-paid_at", "-created_at")[:5]
         enquiries = Inquiry.objects.order_by("-created_at")[:3]
 
@@ -217,7 +227,6 @@ class DashboardStatsView(APIView):
                 "successful_transactions": kpi(paid, "paid_at", paid.count(), this_month),
                 "active_monthly": kpi(subs, "created_at", active, this_month),
             },
-            "overview": overview,
             "alerts": dashboard_alerts(request),
             "activity": dashboard_activity(request),
             "recent_donations": (
@@ -240,16 +249,7 @@ class DashboardTrendView(APIView):
 
     @extend_schema(parameters=DATE_FILTERS, responses={200: OpenApiTypes.OBJECT})
     def get(self, request, *args, **kwargs):
-        today = timezone.localdate()
-        try:
-            to_date = date.fromisoformat(request.query_params.get("to_date") or today.isoformat())
-            from_date = date.fromisoformat(
-                request.query_params.get("from_date") or add_months(month_start(today), -5).isoformat()
-            )
-        except ValueError:
-            raise ValidationError({"from_date": "Use YYYY-MM-DD dates."})
-        if from_date > to_date:
-            raise ValidationError({"from_date": "from_date must be on or before to_date."})
+        from_date, to_date = date_range(request, default_from=add_months(month_start(timezone.localdate()), -5))
 
         buckets = {
             row["month"].date() if hasattr(row["month"], "date") else row["month"]: row
@@ -270,6 +270,89 @@ class DashboardTrendView(APIView):
             })
             month = add_months(month, 1)
         return Response(rows)
+
+
+class DashboardOverviewStatsView(APIView):
+    """
+    GET /api/v1/admin/dashboard/stats/ — the Super Admin overview cards.
+
+    Totals only (no donor names): children helped, active Staff, active donors, and all-time
+    net donations with the successful-donation count, each money/count figure with this
+    month and last month for comparison.
+    """
+    permission_classes = [HasCapability("overview.totals")]
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        paid = Donation.objects.filter(status__in=SUCCESSFUL)
+        this_month = month_start(timezone.localdate())
+        net = Sum(F("amount_paise") - F("refunded_paise"))
+
+        donations = kpi(paid, "paid_at", paid.aggregate(v=net)["v"] or 0, this_month, aggregate=net)
+
+        # Children come from the homepage impact counter Staff edit under Site text
+        # (e.g. "500+ Children Educated"); there are no per-child records.
+        children = ImpactStat.objects.filter(is_active=True, label__icontains="child") \
+                                     .order_by("display_order", "pk").first()
+        year_ago = timezone.now() - timedelta(days=365)
+
+        return Response({
+            "total_children": {"value": children.value, "label": children.label} if children else None,
+            "staff_members": User.objects.filter(is_active=True, is_staff=True, is_superuser=False).count(),
+            "active_donors": paid.filter(paid_at__gte=year_ago).values("donor").distinct().count(),
+            "donations_inr": {k: round(v / 100, 2) for k, v in donations.items()},
+            "successful_donations": kpi(paid, "paid_at", paid.count(), this_month),
+        })
+
+
+class DashboardCauseAllocationView(APIView):
+    """
+    GET /api/v1/admin/dashboard/causes/?from_date=&to_date=
+    Net donations per cause (campaign) in the range, default: this financial year (1 April
+    to today). Every active campaign is listed, so a cause with nothing yet shows as zero.
+    Sorted by net amount, largest first; `share` is the percent of the range's total.
+    """
+    permission_classes = [HasCapability("overview.totals")]
+
+    @extend_schema(parameters=DATE_FILTERS, responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, *args, **kwargs):
+        from_date, to_date = date_range(request, default_from=financial_year_start(timezone.localdate()))
+
+        totals = {
+            row["campaign"]: row
+            for row in Donation.objects.filter(
+                status__in=SUCCESSFUL, paid_at__date__gte=from_date, paid_at__date__lte=to_date,
+            ).values("campaign").annotate(
+                net_paise=Sum(F("amount_paise") - F("refunded_paise")),
+                gross_paise=Sum("amount_paise"),
+                donations=Count("id"),
+                donors=Count("donor", distinct=True),
+            )
+        }
+        campaigns = Campaign.objects.filter(Q(status=Campaign.Status.ACTIVE) | Q(pk__in=totals.keys()))
+        total_paise = sum(row["net_paise"] or 0 for row in totals.values())
+
+        causes = []
+        for campaign in campaigns:
+            row = totals.get(campaign.pk, {})
+            net_paise = row.get("net_paise") or 0
+            causes.append({
+                "slug": campaign.slug,
+                "name": campaign.name,
+                "donations": row.get("donations", 0),
+                "donors": row.get("donors", 0),
+                "gross_inr": round((row.get("gross_paise") or 0) / 100, 2),
+                "net_inr": round(net_paise / 100, 2),
+                "share": round(net_paise * 100 / total_paise, 1) if total_paise else 0,
+            })
+        causes.sort(key=lambda c: c["net_inr"], reverse=True)
+
+        return Response({
+            "from_date": from_date.isoformat(),
+            "to_date": to_date.isoformat(),
+            "total_inr": round(total_paise / 100, 2),
+            "causes": causes,
+        })
 
 
 # ---------------------------------------------------------------------------
@@ -686,14 +769,41 @@ AdminPolicyPageViewSet = content_viewset(PolicyPage, s.AdminPolicyPageSerializer
 # ---------------------------------------------------------------------------
 
 class AdminUserListCreateView(generics.ListCreateAPIView):
-    """GET/POST /api/v1/admin/users/ — dashboard users (Admin and SuperAdmin)."""
+    """
+    GET/POST /api/v1/admin/users/ — dashboard users (Admin and SuperAdmin). Filter with
+    ?role=admin|superadmin, ?is_active=true|false, ?search=.
+
+    POST takes {username, email, first_name, last_name, role} and no password, then emails the
+    new user their sign-in steps through Resend. The user is created even if that email fails;
+    `welcome_email_sent` and `message` say which happened.
+    """
     serializer_class = s.AdminUserSerializer
     permission_classes = [HasCapability("admins.manage")]
     search_fields = ["username", "email", "first_name", "last_name"]
     filterset_fields = ["is_active", "is_superuser"]
 
     def get_queryset(self):
-        return User.objects.filter(Q(is_staff=True) | Q(is_superuser=True)).order_by("-date_joined")
+        qs = User.objects.filter(Q(is_staff=True) | Q(is_superuser=True)).order_by("-date_joined")
+        role = self.request.query_params.get("role")
+        if role in ("admin", "superadmin"):
+            qs = qs.filter(is_superuser=role == "superadmin")
+        return qs
+
+    def create(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = serializer.save()
+
+        sent = send_welcome_email(user, request.user)
+        name = display_name(user)
+        message = (
+            f"{name} was added. A welcome email with sign-in steps was sent to {user.email}."
+            if sent else
+            f"{name} was added, but the welcome email couldn't be sent. "
+            f"They can sign in at {settings.ADMIN_URL}/login with {user.email}."
+        )
+        return Response({**serializer.data, "welcome_email_sent": sent, "message": message},
+                        status=status.HTTP_201_CREATED)
 
 
 class AdminUserDetailView(generics.RetrieveUpdateAPIView):
@@ -743,3 +853,6 @@ class AdminUserActiveView(generics.GenericAPIView):
             "success": True,
             "message": f"User {user.username} {'activated' if self.activate else 'deactivated'}.",
         })
+
+    # The dashboard sends POST; PATCH stays for existing callers.
+    post = patch

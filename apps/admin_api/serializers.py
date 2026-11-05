@@ -3,7 +3,6 @@
 from decimal import Decimal
 
 from django.contrib.auth import get_user_model
-from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -352,15 +351,19 @@ AdminPolicyPageSerializer = content_serializer(PolicyPage)
 # ---------------------------------------------------------------------------
 
 class AdminUserSerializer(serializers.ModelSerializer):
+    """
+    Dashboard accounts. There are no passwords: users sign in with their email and an emailed
+    code (apps/accounts/otp.py), so the email must be unique, compared case-insensitively.
+    """
     # Write-only: User has no `role` attribute, so reading it would crash; to_representation adds it.
     role = serializers.ChoiceField(choices=["admin", "superadmin"], write_only=True)
-    password = serializers.CharField(write_only=True, required=False)
+    email = serializers.EmailField()
 
     class Meta:
         model = User
         fields = [
             "id", "username", "email", "first_name", "last_name",
-            "role", "password", "is_active", "last_login", "date_joined",
+            "role", "is_active", "last_login", "date_joined",
         ]
         read_only_fields = ["id", "is_active", "last_login", "date_joined"]
 
@@ -369,12 +372,14 @@ class AdminUserSerializer(serializers.ModelSerializer):
         data["role"] = user_role(instance)
         return data
 
-    def validate(self, attrs):
-        if self.instance is None and not attrs.get("password"):
-            raise serializers.ValidationError({"password": "Password is required for a new user."})
-        if attrs.get("password"):
-            validate_password(attrs["password"], self.instance)
-        return attrs
+    def validate_email(self, value):
+        value = value.strip()
+        taken = User.objects.filter(email__iexact=value)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError("Someone already uses this email.")
+        return value
 
     def _apply_role(self, user, role):
         user.is_staff = True
@@ -382,21 +387,17 @@ class AdminUserSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         role = validated_data.pop("role")
-        password = validated_data.pop("password")
         user = User(**validated_data)
         self._apply_role(user, role)
-        user.set_password(password)
+        user.set_unusable_password()
         user.save()
         return user
 
     def update(self, instance, validated_data):
         role = validated_data.pop("role", None)
-        password = validated_data.pop("password", None)
         for field, value in validated_data.items():
             setattr(instance, field, value)
         if role:
             self._apply_role(instance, role)
-        if password:
-            instance.set_password(password)
         instance.save()
         return instance

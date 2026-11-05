@@ -4,7 +4,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
@@ -155,7 +155,7 @@ class AdminApiTests(TestCase):
         self.donation.paid_at = timezone.now()
         self.donation.save()
         self.client.force_authenticate(self.superadmin)
-        overview = self.client.get(reverse("admin_api:dashboard")).data["overview"]
+        overview = self.client.get(reverse("admin_api:dashboard-stats")).data
         self.assertEqual(overview["total_children"], {"value": "500+", "label": "Children Educated"})
         self.assertEqual(overview["staff_members"], 1)  # active Staff only; Super Admins and inactive excluded
         self.assertEqual(overview["active_donors"], 1)  # the 400-day-old donor doesn't count
@@ -232,6 +232,139 @@ class AdminApiTests(TestCase):
                                     {"image": gif, "program": "", "title": "General"}, format="multipart")
         self.assertEqual(response.status_code, 201, response.data)
         self.assertIsNone(response.data["program"])
+
+    def test_overview_stats(self):
+        from django.utils import timezone
+
+        from apps.content.models import ImpactStat
+
+        ImpactStat.objects.create(value="400+", label="Children in school", is_active=True)
+        Donation.objects.filter(pk=self.donation.pk).update(paid_at=timezone.now(), refunded_paise=10000,
+                                                            status=Donation.Status.PARTIALLY_REFUNDED)
+        Donation.objects.create(donor=self.donor, campaign=self.campaign, amount_paise=99900,
+                                status=Donation.Status.FAILED, razorpay_order_id="order_f")
+
+        self.client.force_authenticate(self.superadmin)
+        data = self.client.get(reverse("admin_api:dashboard-stats")).data
+        self.assertEqual(data["total_children"], {"value": "400+", "label": "Children in school"})
+        self.assertEqual(data["staff_members"], 1)
+        self.assertEqual(data["active_donors"], 1)
+        self.assertEqual(data["donations_inr"], {"value": 400, "this_month": 400, "last_month": 0})
+        self.assertEqual(data["successful_donations"]["value"], 1)
+        self.assertNotIn(self.donor.email, str(data))
+
+    def test_cause_allocation(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        other = Campaign.objects.create(slug="elderly", name="Elderly", description="x", goal_paise=1)
+        Campaign.objects.create(slug="old", name="Old", description="x", goal_paise=1,
+                                status=Campaign.Status.ARCHIVED)
+        now = timezone.now()
+        Donation.objects.filter(pk=self.donation.pk).update(paid_at=now)
+        Donation.objects.create(donor=self.donor, campaign=other, amount_paise=150000, refunded_paise=50000,
+                                status=Donation.Status.PARTIALLY_REFUNDED, paid_at=now, razorpay_order_id="o2")
+        # Outside the range and failed payments don't count
+        Donation.objects.create(donor=self.donor, campaign=self.campaign, amount_paise=70000,
+                                status=Donation.Status.PAID, paid_at=now - timedelta(days=800), razorpay_order_id="o3")
+        Donation.objects.create(donor=self.donor, campaign=other, amount_paise=70000,
+                                status=Donation.Status.FAILED, razorpay_order_id="o4")
+
+        self.client.force_authenticate(self.admin)  # totals only, so Staff may read it too
+        url = reverse("admin_api:dashboard-causes")
+        data = self.client.get(url).data
+        self.assertEqual(data["total_inr"], 1500)
+        self.assertEqual(
+            [(c["slug"], c["net_inr"], c["gross_inr"], c["donations"], c["share"]) for c in data["causes"]],
+            [("elderly", 1000, 1500, 1, 66.7), ("edu", 500, 500, 1, 33.3)],
+        )
+
+        today = timezone.localdate().isoformat()
+        self.assertEqual(self.client.get(url, {"from_date": today, "to_date": "2000-01-01"}).status_code, 400)
+        self.assertEqual(self.client.get(url, {"from_date": "nope"}).status_code, 400)
+        empty = self.client.get(url, {"from_date": "2000-01-01", "to_date": "2000-12-31"}).data
+        self.assertEqual(empty["total_inr"], 0)
+        self.assertEqual({c["share"] for c in empty["causes"]}, {0})
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", SEND_EMAIL_VIA_RESEND=False,
+                       ADMIN_URL="https://admin.example.org")
+    def test_adding_a_user_emails_sign_in_steps(self):
+        from django.core import mail
+
+        self.superadmin.first_name, self.superadmin.last_name = "Ravi", "Kumar"
+        self.superadmin.save()
+        self.client.force_authenticate(self.superadmin)
+        url = reverse("admin_api:user-list")
+        response = self.client.post(url, {"username": "priya", "email": "priya@example.com", "first_name": "Priya",
+                                          "last_name": "S", "role": "admin"}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(response.data["welcome_email_sent"])
+        self.assertIn("welcome email", response.data["message"])
+        self.assertEqual(response.data["role"], "admin")
+        user = User.objects.get(username="priya")
+        self.assertFalse(user.has_usable_password())
+        self.assertTrue(user.is_staff and not user.is_superuser)
+
+        self.assertEqual(len(mail.outbox), 1)
+        email = mail.outbox[0]
+        self.assertEqual(email.to, ["priya@example.com"])
+        self.assertIn("admin dashboard", email.subject)
+        html = email.alternatives[0][0]
+        for body in (email.body, html):
+            self.assertIn("https://admin.example.org/login", body)
+            self.assertIn("Ravi Kumar", body)
+            self.assertIn("Staff", body)
+            self.assertIn("priya@example.com", body)
+
+        # Same email in another case is refused, and nothing is sent
+        dup = self.client.post(url, {"username": "priya2", "email": "PRIYA@example.com", "first_name": "P",
+                                     "role": "admin"}, format="json")
+        self.assertEqual(dup.status_code, 400)
+        self.assertIn("email", dup.data["errors"])
+        self.assertEqual(len(mail.outbox), 1)
+
+        # Staff can't add users, and nothing is sent
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post(url, {"username": "x", "email": "x@example.com", "first_name": "X",
+                                                "role": "admin"}, format="json").status_code, 403)
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(SEND_EMAIL_VIA_RESEND=True, RESEND_API_KEY="re_test_key", DEFAULT_FROM_EMAIL="team@example.com")
+    def test_welcome_email_goes_through_resend(self):
+        import resend
+
+        self.client.force_authenticate(self.superadmin)
+        url = reverse("admin_api:user-list")
+        body = {"username": "meera", "email": "meera@example.com", "first_name": "Meera", "role": "superadmin"}
+        with mock.patch("apps.accounts.mailer.resend.Emails.send", return_value={"id": "email_1"}) as send:
+            response = self.client.post(url, body, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertTrue(response.data["welcome_email_sent"])
+        params = send.call_args.args[0]
+        self.assertEqual(params["to"], ["meera@example.com"])
+        self.assertEqual(params["from"], "team@example.com")
+        self.assertIn("Super Admin", params["html"])
+        self.assertIn({"name": "category", "value": "dashboard_welcome"}, params["tags"])
+
+        # Resend refusing the email doesn't stop the user being added
+        body = {"username": "arun", "email": "arun@example.com", "first_name": "Arun", "role": "admin"}
+        with mock.patch("apps.accounts.mailer.resend.Emails.send", side_effect=resend.exceptions.ResendError(
+                code=403, error_type="validation_error", message="Domain not verified", suggested_action="")):
+            response = self.client.post(url, body, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertFalse(response.data["welcome_email_sent"])
+        self.assertIn("couldn't be sent", response.data["message"])
+        self.assertTrue(User.objects.filter(username="arun").exists())
+
+    def test_user_role_filter_and_post_deactivate(self):
+        self.client.force_authenticate(self.superadmin)
+        url = reverse("admin_api:user-list")
+        self.assertEqual([u["username"] for u in self.client.get(url, {"role": "admin"}).data["results"]], ["admin"])
+        self.assertEqual([u["username"] for u in self.client.get(url, {"role": "superadmin"}).data["results"]], ["root"])
+        self.assertEqual(self.client.post(reverse("admin_api:user-deactivate", args=[self.admin.pk])).status_code, 200)
+        self.admin.refresh_from_db()
+        self.assertFalse(self.admin.is_active)
 
     def test_superadmin_cannot_deactivate_self(self):
         self.client.force_authenticate(self.superadmin)
