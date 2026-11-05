@@ -357,6 +357,74 @@ class AdminApiTests(TestCase):
         self.assertIn("couldn't be sent", response.data["message"])
         self.assertTrue(User.objects.filter(username="arun").exists())
 
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", SEND_EMAIL_VIA_RESEND=False)
+    def test_resend_welcome_email(self):
+        from django.core import mail
+
+        url = reverse("admin_api:user-resend-welcome", args=[self.admin.pk])
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.post(url).status_code, 403)  # Staff can't
+        self.assertEqual(len(mail.outbox), 0)
+
+        self.client.force_authenticate(self.superadmin)
+        response = self.client.post(url)
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(mail.outbox[0].to, ["a@example.com"])
+
+        with mock.patch("apps.admin_api.views.send_welcome_email", return_value=False):
+            self.assertEqual(self.client.post(url).status_code, 503)
+
+        self.admin.is_active = False
+        self.admin.save()
+        self.assertEqual(self.client.post(url).status_code, 400)
+        self.assertEqual(len(mail.outbox), 1)
+
+    @override_settings(EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend", SEND_EMAIL_VIA_RESEND=False,
+                       ADMIN_URL="https://admin.example.org")
+    def test_deactivate_and_activate_email_the_user(self):
+        from django.core import mail
+
+        self.superadmin.first_name, self.superadmin.last_name = "Ravi", "Kumar"
+        self.superadmin.save()
+        self.client.force_authenticate(self.superadmin)
+        off = reverse("admin_api:user-deactivate", args=[self.admin.pk])
+        on = reverse("admin_api:user-activate", args=[self.admin.pk])
+
+        response = self.client.post(off, {}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.data["email_sent"])
+        self.assertIn("emailed", response.data["message"])
+        email = mail.outbox[-1]
+        self.assertEqual(email.to, ["a@example.com"])
+        self.assertIn("turned off", email.subject)
+        for body in (email.body, email.alternatives[0][0]):
+            self.assertIn("Ravi Kumar", body)
+            self.assertIn("r@example.com", body)
+
+        # Deactivating again changes nothing, so no second email
+        self.assertIsNone(self.client.post(off, {}, format="json").data["email_sent"])
+        self.assertEqual(len(mail.outbox), 1)
+
+        response = self.client.post(on, {}, format="json")
+        self.assertTrue(response.data["email_sent"])
+        self.assertIn("back on", mail.outbox[-1].subject)
+        self.assertIn("https://admin.example.org/login", mail.outbox[-1].body)
+
+        # notify=false: the change happens quietly
+        response = self.client.post(off, {"notify": False}, format="json")
+        self.assertIsNone(response.data["email_sent"])
+        self.assertEqual(len(mail.outbox), 2)
+        self.admin.refresh_from_db()
+        self.assertFalse(self.admin.is_active)
+
+        # A failed email doesn't undo the change
+        with mock.patch("apps.admin_api.views.send_access_changed_email", return_value=False):
+            response = self.client.post(on, {}, format="json")
+        self.assertFalse(response.data["email_sent"])
+        self.assertIn("couldn't be sent", response.data["message"])
+        self.admin.refresh_from_db()
+        self.assertTrue(self.admin.is_active)
+
     def test_user_role_filter_and_post_deactivate(self):
         self.client.force_authenticate(self.superadmin)
         url = reverse("admin_api:user-list")

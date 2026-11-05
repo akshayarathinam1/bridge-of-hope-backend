@@ -54,4 +54,5 @@ urlpatterns = [
     path("users/<int:pk>/", views.AdminUserDetailView.as_view(), name="user-detail"),
     path("users/<int:pk>/deactivate/", views.AdminUserActiveView.as_view(activate=False), name="user-deactivate"),
     path("users/<int:pk>/activate/", views.AdminUserActiveView.as_view(activate=True), name="user-activate"),
+    path("users/<int:pk>/resend-welcome/", views.AdminUserWelcomeView.as_view(), name="user-resend-welcome"),
 ] + router.urls

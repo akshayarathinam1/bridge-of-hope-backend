@@ -33,7 +33,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.permissions import HasCapability, has_capability
-from apps.accounts.welcome import display_name, send_welcome_email
+from apps.accounts.welcome import display_name, send_access_changed_email, send_welcome_email
 from apps.campaigns.models import Campaign
 from apps.content.models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
@@ -823,8 +823,12 @@ class AdminUserDetailView(generics.RetrieveUpdateAPIView):
 
 class AdminUserActiveView(generics.GenericAPIView):
     """
-    PATCH /api/v1/admin/users/<id>/deactivate/
-    PATCH /api/v1/admin/users/<id>/activate/
+    POST (or PATCH) /api/v1/admin/users/<id>/deactivate/
+    POST (or PATCH) /api/v1/admin/users/<id>/activate/
+
+    Body `{"notify": true|false}`, default true: email the user through Resend that their access
+    was turned off / back on. Only sent when the status actually changes. The change stands even
+    if the email fails; `email_sent` is true, false, or null when no email was asked for.
     """
     permission_classes = [HasCapability("admins.manage")]
     activate = False
@@ -840,6 +844,7 @@ class AdminUserActiveView(generics.GenericAPIView):
                 {"success": False, "message": "You cannot change your own active status."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        changed = user.is_active != self.activate
         user.is_active = self.activate
         user.save(update_fields=["is_active"])
 
@@ -849,10 +854,41 @@ class AdminUserActiveView(generics.GenericAPIView):
             for token in OutstandingToken.objects.filter(user=user):
                 BlacklistedToken.objects.get_or_create(token=token)
 
-        return Response({
-            "success": True,
-            "message": f"User {user.username} {'activated' if self.activate else 'deactivated'}.",
-        })
+        notify = request.data.get("notify", True)
+        if isinstance(notify, str):
+            notify = notify.lower() not in ("false", "0", "no", "")
+        email_sent = (send_access_changed_email(user, request.user, active=self.activate)
+                      if notify and changed else None)
+
+        name = display_name(user)
+        message = f"{name} {'activated' if self.activate else 'deactivated'}."
+        if email_sent:
+            message += f" We emailed {user.email} to let them know."
+        elif email_sent is False:
+            message += f" The email to {user.email} couldn't be sent, so let them know yourself."
+        return Response({"success": True, "message": message, "email_sent": email_sent})
 
     # The dashboard sends POST; PATCH stays for existing callers.
     post = patch
+
+
+class AdminUserWelcomeView(generics.GenericAPIView):
+    """
+    POST /api/v1/admin/users/<id>/resend-welcome/ — email the welcome message with sign-in steps
+    again (e.g. the first one went to spam). 400 for deactivated users; 503 if Resend refuses it.
+    """
+    permission_classes = [HasCapability("admins.manage")]
+
+    def get_queryset(self):
+        return User.objects.filter(Q(is_staff=True) | Q(is_superuser=True))
+
+    @ACTION_SCHEMA
+    def post(self, request, *args, **kwargs):
+        user = self.get_object()
+        if not user.is_active:
+            return Response({"success": False, "message": "Activate this account before sending sign-in steps."},
+                            status=status.HTTP_400_BAD_REQUEST)
+        if not send_welcome_email(user, request.user):
+            return Response({"success": False, "message": "The email couldn't be sent. Try again in a minute."},
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE)
+        return Response({"success": True, "message": f"Sign-in steps sent to {user.email}."})
