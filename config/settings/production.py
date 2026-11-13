@@ -28,6 +28,13 @@ SECURE_BROWSER_XSS_FILTER = True
 REST_FRAMEWORK = {**REST_FRAMEWORK, "NUM_PROXIES": config("NUM_PROXIES", default=1, cast=int)}
 
 # ---------------------------------------------------------------------------
+# Database (Supabase PostgreSQL)
+# ---------------------------------------------------------------------------
+# DATABASE_URL should be Supabase's session pooler (port 5432); its direct host is
+# IPv6-only, which Render can't reach. Always encrypt the connection.
+DATABASES["default"]["OPTIONS"]["sslmode"] = "require"  # noqa: F405
+
+# ---------------------------------------------------------------------------
 # File Storage (AWS S3 / Cloudflare R2)
 # ---------------------------------------------------------------------------
 # DEFAULT_FILE_STORAGE was removed in Django 5.1 and is silently ignored, which

@@ -83,10 +83,37 @@ copy .env.example .env
 
 ### 3. Database setup
 
+Install PostgreSQL 17 for Windows (EDB installer, include *Command Line Tools*) and add
+`C:\Program Files\PostgreSQL\17\bin` to PATH. Then create the app role and database:
+
 ```bash
-# Create PostgreSQL database (or use SQLite for quick testing)
+psql -U postgres -c "CREATE ROLE boh_app LOGIN PASSWORD 'choose-a-password' CREATEDB;"
+psql -U postgres -c "CREATE DATABASE bridge_of_hope OWNER boh_app ENCODING 'UTF8';"
+```
+
+Set `DATABASE_URL=postgres://boh_app:<password>@localhost:5432/bridge_of_hope` in `.env`, then:
+
+```bash
 python manage.py migrate
 python manage.py createsuperuser
+```
+
+`CREATEDB` lets `python manage.py test` create its own `test_bridge_of_hope` database.
+Set `USE_SQLITE=True` in `.env` to run on the old `db.sqlite3` file instead.
+
+#### Copy data from the old SQLite database
+
+```bash
+# 1. With USE_SQLITE=True in .env, dump the SQLite data
+python -Xutf8 manage.py dumpdata --natural-foreign --natural-primary -e contenttypes -e auth.permission -e admin.logentry -e sessions -e axes -e token_blacklist --indent 2 -o sqlite_dump.json
+
+# 2. Set USE_SQLITE=False, then create the tables and load the data
+python manage.py migrate
+python manage.py loaddata sqlite_dump.json
+
+# 3. Move the id sequences past the loaded rows
+python manage.py sqlsequencereset auth campaigns content donations donors inquiries receipts django_celery_beat > reset.sql
+psql -U boh_app -d bridge_of_hope -f reset.sql
 ```
 
 ### 4. Load sample data (optional)
@@ -216,9 +243,25 @@ Donors download receipts with the secret link from `GET /api/v1/donations/<donat
 2. Connect repo to Render
 3. Create **Web Service** → `pip install -r requirements.txt && python manage.py migrate`
 4. Create **Background Worker** → `celery -A config.celery worker --loglevel=info`
-5. Add **Managed PostgreSQL** and **Redis** instances
-6. Set environment variables from `.env.example`
+5. Add a **Redis** instance on Render; the database is on Supabase (below)
+6. Set environment variables from `.env.example` on both the web service and the worker
 7. Set `DJANGO_SETTINGS_MODULE=config.settings.production`
+
+### Database (Supabase)
+
+1. Create a Supabase project in a region near your users (e.g. Mumbai) and save the database password.
+2. **Turn off the Data API** (*Project Settings → Data API*). Django's tables have no row-level
+   security, so leaving it on would expose donor and donation data through Supabase's REST API.
+   The app talks to the database only through Django.
+3. Copy the **Session pooler** connection string (*Connect → Session pooler*, port 5432) into
+   `DATABASE_URL` on Render. The direct connection host is IPv6-only and Render can't reach it;
+   the transaction pooler (port 6543) doesn't suit Django's persistent connections.
+   Production settings force `sslmode=require`.
+4. The first deploy runs `python manage.py migrate` and creates the tables.
+5. To copy existing data, point a local `.env` at the Supabase URL and run the `loaddata` and
+   `sqlsequencereset` steps from *Copy data from the old SQLite database*, then switch it back.
+6. Free projects keep 7 days of daily backups; move to Pro for point-in-time recovery once
+   real donations are coming in.
 
 ---
 

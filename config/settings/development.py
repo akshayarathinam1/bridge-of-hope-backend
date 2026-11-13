@@ -1,18 +1,22 @@
-"""Development settings - uses SQLite for local dev (no PostgreSQL needed)."""
+"""Development settings - local PostgreSQL (DATABASE_URL), with an optional SQLite fallback."""
 
 from pathlib import Path
 from .base import *  # noqa
 
 DEBUG = True
 
-# ── SQLite for local dev — no database server needed ──────────────────────────
-BASE_DIR_DEV = Path(__file__).resolve().parent.parent.parent
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR_DEV / "db.sqlite3",
+# ── Database ──────────────────────────────────────────────────────────────────
+# By default the PostgreSQL DATABASES from base.py is used (DATABASE_URL in .env).
+# Set USE_SQLITE=True to fall back to the old db.sqlite3 file, e.g. to dump its
+# data before loading it into PostgreSQL.
+if config("USE_SQLITE", default=False, cast=bool):  # noqa: F405
+    BASE_DIR_DEV = Path(__file__).resolve().parent.parent.parent
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": BASE_DIR_DEV / "db.sqlite3",
+        }
     }
-}
 
 # Use console email in development: sign-in codes are printed in the runserver log.
 # Set SEND_EMAIL_VIA_RESEND=True in .env (with RESEND_API_KEY) to email them for real.
