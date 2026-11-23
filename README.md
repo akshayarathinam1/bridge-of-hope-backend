@@ -15,7 +15,6 @@ Handles **Razorpay payments**, **80G receipt generation**, **campaign management
 | Cache / Broker  | Redis                                   |
 | Background Jobs | Celery + Celery Beat                    |
 | Payments        | Razorpay (UPI, cards, netbanking, subs) |
-| Receipt PDFs    | WeasyPrint                              |
 | File Storage    | AWS S3 / Cloudflare R2                  |
 | Email           | Resend (SMTP)                           |
 | Auth            | JWT (SimpleJWT)                         |
@@ -43,8 +42,8 @@ bridge-of-hope-backend/
 │   ├── donors/              # Donor profiles (name, PAN, address)
 │   ├── donations/           # Orders, payments, subscriptions
 │   │   └── razorpay_client.py  # Razorpay API + signature verification
-│   ├── receipts/            # 80G receipt numbering + PDF generation
-│   │   └── pdf_generator.py    # WeasyPrint PDF builder
+│   ├── receipts/            # 80G receipt numbering + emailed HTML receipt
+│   │   └── utils.py            # Receipt email context + amount in words
 │   ├── webhooks/            # Razorpay webhook handler (source of truth)
 │   ├── content/             # CMS: hero, about, programs, gallery, events, FAQs
 │   ├── inquiries/           # Contact form + CSR partnership submissions

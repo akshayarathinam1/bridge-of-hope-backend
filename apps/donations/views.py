@@ -99,7 +99,7 @@ class CreateOrderView(generics.GenericAPIView):
 
         if not IDEMPOTENCY_KEY_RE.match(key):
             return Response(
-                {"success": False, "message": "Idempotency-Key must be 8-64 letters, digits, '-' or '_'."},
+                {"success": False, "message": "Something went wrong with your request. Please refresh the page and try again."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -112,12 +112,12 @@ class CreateOrderView(generics.GenericAPIView):
             cached = cache.get(cache_key) or {}
             if cached.get("fp") != fingerprint:
                 return Response(
-                    {"success": False, "message": "Idempotency-Key was already used with a different request."},
+                    {"success": False, "message": "Something went wrong with your request. Please refresh the page and try again."},
                     status=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 )
             if cached.get("state") == "pending":
                 return Response(
-                    {"success": False, "message": "This donation is already being processed."},
+                    {"success": False, "message": "Your donation is already being processed. Please wait a moment."},
                     status=status.HTTP_409_CONFLICT,
                 )
             response = Response(cached["body"], status=cached["status"])
@@ -262,7 +262,7 @@ class CreateOrderView(generics.GenericAPIView):
         except Exception as exc:
             logger.exception("Failed to create Razorpay order: %s", exc)
             return Response(
-                {"success": False, "message": "Payment initiation failed. Please try again."},
+                {"success": False, "message": "We couldn't start your payment. You haven't been charged. Please try again in a moment."},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
 
@@ -301,7 +301,7 @@ class VerifyPaymentView(generics.GenericAPIView):
                 data["razorpay_order_id"], data["razorpay_payment_id"]
             )
             return Response(
-                {"success": False, "message": "Invalid payment signature."},
+                {"success": False, "message": "We couldn't confirm your payment. If money was deducted from your account, it will be refunded automatically, or please contact us with your payment details."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -314,7 +314,7 @@ class VerifyPaymentView(generics.GenericAPIView):
             )
             if donation is None:
                 return Response(
-                    {"success": False, "message": "Donation record not found."},
+                    {"success": False, "message": "We couldn't find this donation. If you were charged, please contact us and we'll sort it out."},
                     status=status.HTTP_404_NOT_FOUND,
                 )
 
@@ -328,6 +328,12 @@ class VerifyPaymentView(generics.GenericAPIView):
                 donation.save(update_fields=[
                     "status", "razorpay_payment_id", "razorpay_signature", "paid_at", "updated_at"
                 ])
+
+                # Fast path: email the receipt now instead of waiting for the webhook.
+                # The task is idempotent, so the webhook queuing it again is harmless.
+                from apps.celery_tasks.tasks import send_donation_receipt
+                donation_id = str(donation.id)
+                transaction.on_commit(lambda: send_donation_receipt.delay(donation_id))
 
         # The Celery task for receipt + campaign total is handled in the webhook handler.
         # This endpoint only gives the donor fast visual feedback.
@@ -362,7 +368,7 @@ class VerifySubscriptionView(generics.GenericAPIView):
 
         if not is_valid:
             return Response(
-                {"success": False, "message": "Invalid subscription payment signature."},
+                {"success": False, "message": "We couldn't confirm your monthly donation. If money was deducted from your account, please contact us and we'll sort it out."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -371,7 +377,7 @@ class VerifySubscriptionView(generics.GenericAPIView):
         ).first()
         if subscription is None:
             return Response(
-                {"success": False, "message": "Subscription not found."},
+                {"success": False, "message": "We couldn't find this monthly donation. If you were charged, please contact us and we'll sort it out."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -409,7 +415,7 @@ class DonationStatusView(generics.GenericAPIView):
         )
         if donation is None:
             return Response(
-                {"success": False, "message": "Donation not found."},
+                {"success": False, "message": "We couldn't find this donation. Please check your email for confirmation."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -423,7 +429,7 @@ class DonationStatusView(generics.GenericAPIView):
                     request.build_absolute_uri(
                         reverse("receipts:receipt-download", args=[receipt.access_token])
                     )
-                    if receipt.pdf_file else None
+                    if receipt.status in ("generated", "sent") else None
                 ),
             }
 

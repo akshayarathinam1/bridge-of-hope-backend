@@ -45,7 +45,7 @@ from apps.donations.services import apply_refund
 from apps.donors.models import Donor
 from apps.inquiries.models import Inquiry
 from apps.receipts.models import Receipt
-from apps.receipts.views import receipt_file_response
+from apps.receipts.views import receipt_html_response
 from . import serializers as s
 
 logger = logging.getLogger(__name__)
@@ -640,18 +640,16 @@ class AdminReceiptDownloadView(generics.GenericAPIView):
     permission_classes = [HasCapability("donations.view")]
     queryset = Receipt.objects.all()
 
-    @extend_schema(responses={
-        (200, "application/pdf"): OpenApiTypes.BINARY,
-        202: OpenApiTypes.OBJECT,
-    }, description="PDF in development; JSON with a signed `url` in production; 202 if not generated yet.")
+    @extend_schema(responses={(200, "text/html"): OpenApiTypes.STR},
+                   description="The receipt as a printable HTML page.")
     def get(self, request, *args, **kwargs):
-        return receipt_file_response(self.get_object())
+        return receipt_html_response(self.get_object())
 
 
 class AdminReceiptActionView(generics.GenericAPIView):
     """
     POST /api/v1/admin/receipts/<id>/resend/      — email the receipt again
-    POST /api/v1/admin/receipts/<id>/regenerate/  — rebuild the PDF (same number) and email it
+    POST /api/v1/admin/receipts/<id>/regenerate/  — same as resend (receipts are emailed as HTML, nothing to rebuild)
     """
     permission_classes = [HasCapability("donations.manage")]
     queryset = Receipt.objects.all()

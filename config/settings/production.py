@@ -35,6 +35,25 @@ REST_FRAMEWORK = {**REST_FRAMEWORK, "NUM_PROXIES": config("NUM_PROXIES", default
 DATABASES["default"]["OPTIONS"]["sslmode"] = "require"  # noqa: F405
 
 # ---------------------------------------------------------------------------
+# Background work without Redis (Render free has no worker)
+# ---------------------------------------------------------------------------
+# With no REDIS_URL, Celery tasks (receipt + admin emails) run inline in the web request
+# and the cache lives in the database table `django_cache` (shared by all gunicorn workers,
+# which OTP codes, donation idempotency locks and throttling rely on). Run
+# `python manage.py createcachetable` once after deploy. Set REDIS_URL to switch back to
+# a real broker/cache and a separate worker.
+if not config("REDIS_URL", default=""):
+    CELERY_TASK_ALWAYS_EAGER = True
+    CELERY_TASK_EAGER_PROPAGATES = False  # a failed email must never fail the donation/webhook
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "django_cache",
+        }
+    }
+    EMAIL_TIMEOUT = 10  # don't let a slow SMTP server hang the request
+
+# ---------------------------------------------------------------------------
 # File Storage (AWS S3 / Cloudflare R2)
 # ---------------------------------------------------------------------------
 # DEFAULT_FILE_STORAGE was removed in Django 5.1 and is silently ignored, which
@@ -44,7 +63,7 @@ STORAGES = {
         "BACKEND": "storages.backends.s3boto3.S3Boto3Storage",
     },
     "staticfiles": {
-        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
 AWS_ACCESS_KEY_ID = config("AWS_ACCESS_KEY_ID")

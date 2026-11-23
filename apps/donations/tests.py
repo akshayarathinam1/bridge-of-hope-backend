@@ -32,6 +32,7 @@ def sign(message: str, secret: str = KEY_SECRET) -> str:
     RAZORPAY_WEBHOOK_SECRET=WEBHOOK_SECRET,
     MEDIA_ROOT=MEDIA_ROOT,
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    SEND_EMAIL_VIA_RESEND=False,
 )
 class DonateFlowTests(TestCase):
     @classmethod
@@ -56,11 +57,6 @@ class DonateFlowTests(TestCase):
         patcher = mock.patch("apps.donations.views.create_order", side_effect=self._fake_order)
         self.create_order = patcher.start()
         self.addCleanup(patcher.stop)
-        pdf_patcher = mock.patch(
-            "apps.receipts.pdf_generator.generate_receipt_pdf", return_value=b"%PDF-1.4 test"
-        )
-        pdf_patcher.start()
-        self.addCleanup(pdf_patcher.stop)
 
     def _fake_order(self, amount_paise, receipt=""):
         self.order_counter += 1
@@ -86,6 +82,24 @@ class DonateFlowTests(TestCase):
         })
 
     # ── create-order ────────────────────────────────────────────────────
+
+    def _post_invalid(self, **overrides):
+        body = {**self.order_body, **overrides}
+        return self.client.post(reverse("donations:create-order"), body, format="json")
+
+    def test_validation_errors_are_donor_friendly(self):
+        response = self._post_invalid(amount=0)
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(response.data["success"])
+        self.assertNotIn("Ensure this value", response.data["message"])
+        self.assertNotIn("amount:", response.data["message"])
+        self.assertIn("amount of at least", response.data["message"])
+
+        response = self._post_invalid(email="not-an-email")
+        self.assertEqual(response.data["message"], "Please enter a valid email address.")
+
+        response = self._post_invalid(full_name="")
+        self.assertEqual(response.data["message"], "Please enter your name.")
 
     def test_create_order_stores_donor_snapshot(self):
         response = self._create()
@@ -138,12 +152,40 @@ class DonateFlowTests(TestCase):
         self.assertEqual(self.client.post(url, body, format="json").status_code, 200)
         self.assertEqual(Donation.objects.get().status, Donation.Status.PAID)
 
+    def test_verify_emails_html_receipt_once_even_with_webhook(self):
+        from django.core import mail
+
+        order_id = self._create().data["razorpay_order_id"]
+        body = {
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": "pay_1",
+            "razorpay_signature": sign(f"{order_id}|pay_1"),
+        }
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("donations:verify-payment"), body, format="json")
+        with self.captureOnCommitCallbacks(execute=True):
+            self._captured("evt_fast", order_id)
+
+        receipt = Receipt.objects.get()
+        self.assertEqual(receipt.status, Receipt.Status.SENT)
+        receipt_emails = [m for m in mail.outbox if receipt.receipt_number in m.subject]
+        self.assertEqual(len(receipt_emails), 1)
+        email = receipt_emails[0]
+        self.assertEqual(email.to, ["asha@example.com"])
+        self.assertEqual(email.attachments, [])
+        html = email.alternatives[0][0]
+        self.assertIn(receipt.receipt_number, html)
+        self.assertIn("Five Hundred Rupees Only", html)
+        self.assertNotIn("ABCDE1234F", html)        # donor PAN
+        self.assertNotIn("asha@example.com", html)  # donor contact details
+
     def test_verify_rejects_bad_signature(self):
         order_id = self._create().data["razorpay_order_id"]
         response = self.client.post(reverse("donations:verify-payment"), {
             "razorpay_order_id": order_id, "razorpay_payment_id": "pay_1", "razorpay_signature": "bad",
         }, format="json")
         self.assertEqual(response.status_code, 400)
+        self.assertNotIn("signature", response.data["message"].lower())
         self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
 
     # ── webhook ─────────────────────────────────────────────────────────

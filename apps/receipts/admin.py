@@ -15,7 +15,7 @@ class ReceiptAdmin(admin.ModelAdmin):
     search_fields = ["receipt_number", "donation__donor__full_name", "donation__donor__email"]
     readonly_fields = [
         "receipt_number", "financial_year", "sequence_number",
-        "donation", "pdf_file", "sent_to_email", "email_sent_at",
+        "donation", "sent_to_email", "email_sent_at",
         "created_at", "updated_at",
     ]
     ordering = ["-created_at"]

@@ -8,12 +8,17 @@ from django.conf import settings
 from django.conf.urls.static import static
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView, SpectacularRedocView
 
+from .health import health
+
 # Customize admin
 admin.site.site_header = "Bridge of Hope Foundation"
 admin.site.site_title = "BH Foundation Admin"
 admin.site.index_title = "Administration Dashboard"
 
 urlpatterns = [
+    # Health check (uptime monitor)
+    path("health/", health),
+
     # Admin (use non-default URL in production)
     path("bh-admin/", admin.site.urls),
 

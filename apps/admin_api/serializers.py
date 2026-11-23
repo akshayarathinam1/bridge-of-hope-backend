@@ -82,7 +82,7 @@ class AdminReceiptSummarySerializer(serializers.ModelSerializer):
         fields = ["id", "receipt_number", "financial_year", "status", "sent_to_email", "email_sent_at", "pdf_ready"]
 
     def get_pdf_ready(self, obj) -> bool:
-        return bool(obj.pdf_file)
+        return True  # receipts are rendered on demand; field kept for the dashboard
 
 
 class AdminDonorSummarySerializer(serializers.ModelSerializer):

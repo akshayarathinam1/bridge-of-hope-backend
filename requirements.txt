@@ -32,8 +32,6 @@ requests>=2.31.0
 # Email (Resend API — sign-in codes)
 resend==2.51.0
 
-# PDF Generation (80G Receipts)
-WeasyPrint==62.3
 Pillow>=12.0.0
 
 # Storage (AWS S3 / Cloudflare R2)
@@ -51,6 +49,8 @@ django-filter==24.3
 
 # WSGI Server
 gunicorn==23.0.0
+# Serves the admin's CSS/JS from gunicorn (no separate static server on Render)
+whitenoise==6.9.0
 
 # Monitoring
 sentry-sdk[django]==2.19.2

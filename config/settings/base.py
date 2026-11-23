@@ -63,6 +63,7 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + LOCAL_APPS
 # ---------------------------------------------------------------------------
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",  # right after SecurityMiddleware
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -103,10 +104,13 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {
     "default": dj_database_url.config(
         default=config("DATABASE_URL", default="postgres://postgres@localhost:5432/bridge_of_hope"),
-        conn_max_age=60,
+        # 60 suits Supabase's session pooler (5432). Use 0 on the transaction pooler (6543).
+        conn_max_age=config("DB_CONN_MAX_AGE", default=60, cast=int),
         conn_health_checks=True,
+        ssl_require=config("DB_SSL_REQUIRE", default=False, cast=bool),
     )
 }
+DATABASES["default"]["DISABLE_SERVER_SIDE_CURSORS"] = True  # needed if behind a transaction pooler
 DATABASES["default"].setdefault("OPTIONS", {})["connect_timeout"] = 10
 
 # ---------------------------------------------------------------------------
@@ -265,7 +269,7 @@ ORG_PHONE = config("ORG_PHONE", default="")
 ORG_EMAIL = config("ORG_EMAIL", default="info@bhfoundations.com")
 
 # Minimum donation amount (in INR)
-MIN_DONATION_AMOUNT = 10
+MIN_DONATION_AMOUNT = config("MIN_DONATION_AMOUNT", default=10, cast=int)  # INR; Razorpay's own minimum is 1
 MAX_DONATION_AMOUNT = 10_00_000  # 10 lakh
 
 # ---------------------------------------------------------------------------

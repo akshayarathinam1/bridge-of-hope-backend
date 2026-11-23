@@ -1,7 +1,6 @@
 """Receipts views."""
 
-from django.conf import settings
-from django.http import FileResponse, Http404
+from django.http import Http404, HttpResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.permissions import AllowAny
@@ -11,26 +10,14 @@ from rest_framework.views import APIView
 from .models import Receipt
 
 
-def receipt_file_response(receipt: Receipt):
-    """Return the PDF: a short-lived signed URL in production, the file itself in development."""
-    if not receipt.pdf_file:
-        return Response(
-            {"success": False, "message": "Receipt PDF not yet generated."}, status=202
-        )
+def receipt_html_response(receipt: Receipt):
+    """The 80G receipt as a printable web page, rendered on demand (nothing is stored)."""
+    from django.template.loader import render_to_string
 
-    if not settings.DEBUG:
-        # Production: private bucket — django-storages returns a signed, expiring URL
-        return Response({"success": True, "url": receipt.pdf_file.url})
+    from .utils import build_receipt_context
 
-    try:
-        return FileResponse(
-            receipt.pdf_file.open("rb"),
-            content_type="application/pdf",
-            as_attachment=True,
-            filename=f"Receipt_{receipt.receipt_number.replace('/', '_')}.pdf",
-        )
-    except FileNotFoundError:
-        raise Http404
+    html = render_to_string("receipts/80g_receipt_email.html", build_receipt_context(receipt))
+    return HttpResponse(html, content_type="text/html; charset=utf-8")
 
 
 class ReceiptDownloadView(APIView):
@@ -44,12 +31,10 @@ class ReceiptDownloadView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
-    @extend_schema(responses={
-        (200, "application/pdf"): OpenApiTypes.BINARY,
-        202: OpenApiTypes.OBJECT,
-    }, description="PDF in development; JSON with a signed `url` in production; 202 if not generated yet.")
+    @extend_schema(responses={(200, "text/html"): OpenApiTypes.STR},
+                   description="The receipt as a printable HTML page.")
     def get(self, request, access_token, *args, **kwargs):
         receipt = Receipt.objects.filter(access_token=access_token).first()
         if receipt is None:
             raise Http404
-        return receipt_file_response(receipt)
+        return receipt_html_response(receipt)
