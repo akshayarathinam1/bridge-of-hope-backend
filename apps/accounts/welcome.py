@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 ROLES = {
     "admin": ("Staff", "the website (programs, gallery, site text), contact enquiries, volunteer "
                        "applications and donation totals"),
-    "superadmin": ("Super Admin", "everything Staff can, plus donations, donors, receipts, refunds, "
+    "superadmin": ("Super Admin", "everything Staff can, plus donations, donors, receipts, "
                                   "reports and dashboard accounts"),
 }
 

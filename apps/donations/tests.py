@@ -233,13 +233,15 @@ class DonateFlowTests(TestCase):
         self.assertEqual(donation.status, Donation.Status.CREATED)
         self.assertEqual(donation.notes["amount_mismatch"], 100)
 
-    def test_refund_created_and_processed_apply_once(self):
+    def test_refund_processed_applies_once(self):
         order_id = self._create().data["razorpay_order_id"]
         with self.captureOnCommitCallbacks(execute=True):
             self._captured("evt_4", order_id)
         refund = {"refund": {"entity": {"id": "rfnd_1", "payment_id": "pay_1", "amount": 20000}}}
-        self._webhook("evt_5", "refund.created", refund)
+        self._webhook("evt_5", "refund.created", refund)  # not applied until processed
+        self.assertEqual(Donation.objects.get().refunded_paise, 0)
         self._webhook("evt_6", "refund.processed", refund)
+        self._webhook("evt_7", "refund.processed", refund)  # a replay changes nothing
 
         donation = Donation.objects.get()
         self.assertEqual(donation.refunded_paise, 20000)

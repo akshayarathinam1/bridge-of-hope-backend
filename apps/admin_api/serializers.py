@@ -1,7 +1,5 @@
 """Serializers for the admin dashboard API (/api/v1/admin/)."""
 
-from decimal import Decimal
-
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from drf_spectacular.utils import extend_schema_field
@@ -132,14 +130,6 @@ class AdminDonationDetailSerializer(AdminDonationListSerializer):
             "status": TRANSACTION_STATUS[obj.status],
             "paid_at": obj.paid_at,
         }
-
-
-class AdminRefundSerializer(serializers.Serializer):
-    amount_inr = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=Decimal("1"), required=False,
-        help_text="Leave empty for a full refund of the remaining amount",
-    )
-    reason = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
 
 class AdminSubscriptionSerializer(serializers.ModelSerializer):

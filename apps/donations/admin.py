@@ -3,8 +3,6 @@
 from django.contrib import admin
 from django.utils.html import format_html
 from .models import Donation, Subscription, PaymentEvent
-from .razorpay_client import create_refund
-from .services import apply_refund
 
 
 @admin.register(Donation)
@@ -20,12 +18,11 @@ class DonationAdmin(admin.ModelAdmin):
     ]
     readonly_fields = [
         "id", "razorpay_order_id", "razorpay_payment_id",
-        "razorpay_subscription_id", "razorpay_signature",
+        "razorpay_subscription_id", "razorpay_signature", "refunded_paise",
         "ip_address", "user_agent", "paid_at", "created_at", "updated_at",
     ]
     ordering = ["-created_at"]
     date_hierarchy = "created_at"
-    actions = ["issue_refund"]
 
     fieldsets = (
         ("Donation Info", {
@@ -72,20 +69,6 @@ class DonationAdmin(admin.ModelAdmin):
             color, obj.get_status_display()
         )
     colored_status.short_description = "Status"
-
-    @admin.action(description="Refund selected donations via Razorpay")
-    def issue_refund(self, request, queryset):
-        """Issue full refunds via Razorpay. Recorded once per refund id (the webhook may also report it)."""
-        refunded = 0
-        for donation in queryset.filter(status=Donation.Status.PAID):
-            try:
-                refund = create_refund(donation.razorpay_payment_id, donation.amount_paise)
-                apply_refund(donation.pk, refund["id"], refund.get("amount", donation.amount_paise))
-                refunded += 1
-            except Exception as e:
-                self.message_user(request, f"Refund failed for {donation.id}: {e}", level="error")
-        if refunded:
-            self.message_user(request, f"Refunded {refunded} donation(s) successfully.")
 
 
 @admin.register(Subscription)

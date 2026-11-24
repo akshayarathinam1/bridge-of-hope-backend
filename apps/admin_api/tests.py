@@ -1,4 +1,4 @@
-"""Tests for the admin dashboard API: role capabilities, refunds, exports, CRUD."""
+"""Tests for the admin dashboard API: role capabilities, exports, CRUD."""
 
 from unittest import mock
 
@@ -51,7 +51,7 @@ class AdminApiTests(TestCase):
         donation, donor = [self.donation.pk], [self.donor.pk]
         refused = [
             ("get", "donation-list", []), ("get", "donation-detail", donation),
-            ("get", "donation-export", []), ("post", "donation-refund", donation),
+            ("get", "donation-export", []),
             ("get", "donor-list", []), ("get", "donor-detail", donor), ("get", "donor-export", []),
             ("get", "receipt-list", []), ("get", "receipt-detail", [1]), ("get", "receipt-download", [1]),
             ("post", "receipt-resend", [1]), ("post", "receipt-regenerate", [1]),
@@ -99,19 +99,11 @@ class AdminApiTests(TestCase):
         body = self.client.get(reverse("admin_api:donor-export")).content.decode()
         self.assertIn("'=HYPERLINK", body)
 
-    def test_refund_cannot_exceed_remaining_amount(self):
+    def test_admin_api_cannot_start_refunds(self):
+        """Refunds are made in the Razorpay dashboard; the API has no refund endpoint."""
         self.client.force_authenticate(self.superadmin)
-        url = reverse("admin_api:donation-refund", args=[self.donation.pk])
-        self.assertEqual(self.client.post(url, {"amount_inr": "600"}, format="json").status_code, 400)
-
-        with mock.patch(
-            "apps.admin_api.views.create_refund", return_value={"id": "rfnd_1", "amount": 50000}
-        ) as refund:
-            response = self.client.post(url, {}, format="json")
-        self.assertEqual(response.status_code, 200)
-        refund.assert_called_once_with("pay_1", 50000, "")
-        self.donation.refresh_from_db()
-        self.assertEqual(self.donation.status, Donation.Status.REFUNDED)
+        response = self.client.post(f"/api/v1/admin/donations/{self.donation.pk}/refund/", {}, format="json")
+        self.assertEqual(response.status_code, 404)
 
     def test_campaign_crud_with_presets(self):
         self.client.force_authenticate(self.superadmin)

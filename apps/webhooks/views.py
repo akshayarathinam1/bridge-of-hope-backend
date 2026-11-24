@@ -15,7 +15,7 @@ Events handled:
 - subscription.charged                → mark/create the cycle donation, queue receipt task
 - subscription.activated              → mark subscription active
 - subscription.cancelled / halted / completed → update subscription status
-- refund.created / refund.processed   → record refund once per refund id
+- refund.processed                    → record a refund made in the Razorpay dashboard, once per refund id
 """
 
 import json
@@ -110,7 +110,6 @@ class RazorpayWebhookView(APIView):
             "subscription.cancelled": self._handle_subscription_cancelled,
             "subscription.halted": self._handle_subscription_halted,
             "subscription.completed": self._handle_subscription_completed,
-            "refund.created": self._handle_refund,
             "refund.processed": self._handle_refund,
         }.get(event_type)
 
@@ -290,7 +289,10 @@ class RazorpayWebhookView(APIView):
         self._set_subscription_status(payload, Subscription.Status.COMPLETED)
 
     def _handle_refund(self, payload: dict):
-        """refund.created / refund.processed — applied once per refund id."""
+        """
+        refund.processed — a refund made in the Razorpay dashboard, applied once per refund id.
+        The dashboard never starts refunds itself; this webhook is the only way they reach the donation.
+        """
         refund = payload["payload"]["refund"]["entity"]
         donation = Donation.objects.filter(razorpay_payment_id=refund.get("payment_id")).first()
         if donation is None:

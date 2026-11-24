@@ -5,18 +5,16 @@ Access is per capability (apps/accounts/permissions.py, mirrored in the dashboar
 src/lib/permissions.ts):
 - Staff (is_staff)          → overview totals (no donor names), CMS content, enquiries,
                               campaign totals (read only)
-- SuperAdmin (is_superuser) → also donations, donors, receipts, exports, refunds,
+- SuperAdmin (is_superuser) → also donations, donors, receipts, exports,
                               campaigns, subscriptions, user management
 """
 
 import csv
 import logging
 from datetime import date, timedelta
-from decimal import Decimal
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.db.models import Count, F, Min, Q, Sum
 from django.db.models.functions import TruncMonth
 from django_filters.rest_framework import DjangoFilterBackend
@@ -40,8 +38,7 @@ from apps.content.models import (
     Program, GalleryImage, Event, FAQ, PolicyPage,
 )
 from apps.donations.models import Donation, Subscription
-from apps.donations.razorpay_client import cancel_subscription, create_refund
-from apps.donations.services import apply_refund
+from apps.donations.razorpay_client import cancel_subscription
 from apps.donors.models import Donor
 from apps.inquiries.models import Inquiry
 from apps.receipts.models import Receipt
@@ -437,65 +434,6 @@ class AdminDonationExportView(APIView):
             "Campaign", "Amount (INR)", "Refunded (INR)", "Frequency", "Status",
             "Razorpay Order ID", "Razorpay Payment ID", "Receipt Number", "Date Created", "Date Paid",
         ], rows())
-
-
-class AdminDonationRefundView(generics.GenericAPIView):
-    """
-    POST /api/v1/admin/donations/<uuid>/refund/  {amount_inr?, reason?}
-    Full or partial refund via Razorpay. SuperAdmin only.
-    A short lock blocks double-clicks; the refund is recorded once by refund id.
-    """
-    permission_classes = [HasCapability("transactions.refund")]
-    serializer_class = s.AdminRefundSerializer
-    queryset = Donation.objects.all()
-
-    def post(self, request, *args, **kwargs):
-        donation = self.get_object()
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        if donation.status not in (Donation.Status.PAID, Donation.Status.PARTIALLY_REFUNDED) \
-                or not donation.razorpay_payment_id:
-            return Response(
-                {"success": False, "message": "Only paid donations can be refunded."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        remaining = donation.amount_paise - donation.refunded_paise
-        amount_inr = serializer.validated_data.get("amount_inr")
-        amount_paise = int(amount_inr * 100) if amount_inr is not None else remaining
-        if amount_paise > remaining:
-            return Response(
-                {"success": False, "message": f"Refund exceeds the refundable amount (₹{Decimal(remaining) / 100})."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        lock_key = f"refund-lock:{donation.pk}"
-        if not cache.add(lock_key, 1, 60):
-            return Response(
-                {"success": False, "message": "A refund for this donation is already in progress."},
-                status=status.HTTP_409_CONFLICT,
-            )
-        try:
-            refund = create_refund(
-                donation.razorpay_payment_id, amount_paise, serializer.validated_data.get("reason", ""),
-            )
-            apply_refund(donation.pk, refund["id"], refund.get("amount", amount_paise))
-        except Exception as exc:
-            logger.exception("Refund failed for donation %s: %s", donation.pk, exc)
-            return Response(
-                {"success": False, "message": "Razorpay refund failed. Please try again."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-        finally:
-            cache.delete(lock_key)
-
-        donation.refresh_from_db()
-        return Response({
-            "success": True,
-            "refund_id": refund["id"],
-            "donation": s.AdminDonationDetailSerializer(donation).data,
-        })
 
 
 # ---------------------------------------------------------------------------

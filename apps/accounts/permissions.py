@@ -27,7 +27,6 @@ CAPABILITIES = {
         "donations.export",      # donation and donor CSVs
         "subscriptions.manage",
         "transactions.view",
-        "transactions.refund",
         "reconciliation.view",
         "reports.view",
         "campaigns.manage",      # create / edit / delete donation campaigns and preset amounts

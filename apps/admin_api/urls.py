@@ -30,7 +30,6 @@ urlpatterns = [
     path("donations/", views.AdminDonationListView.as_view(), name="donation-list"),
     path("donations/export/", views.AdminDonationExportView.as_view(), name="donation-export"),
     path("donations/<uuid:pk>/", views.AdminDonationDetailView.as_view(), name="donation-detail"),
-    path("donations/<uuid:pk>/refund/", views.AdminDonationRefundView.as_view(), name="donation-refund"),
 
     # Subscriptions
     path("subscriptions/", views.AdminSubscriptionListView.as_view(), name="subscription-list"),
