@@ -26,18 +26,14 @@ from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
 from apps.donors.models import Donor
-from .models import Donation, Subscription
+from .models import Donation
 from .serializers import (
     CreateOrderSerializer,
     VerifyPaymentSerializer,
-    VerifySubscriptionSerializer,
 )
 from .razorpay_client import (
     create_order,
-    create_plan,
-    create_subscription,
     verify_payment_signature,
-    verify_subscription_payment_signature,
 )
 from .services import build_donor_snapshot
 
@@ -75,7 +71,7 @@ class CreateOrderView(generics.GenericAPIView):
     1. Validate donor info and amount
     2. Create the Donor record (existing donors are never modified by this public endpoint)
     3. Create a Donation row (status=CREATED) holding a snapshot of the donor details
-    4. Create a Razorpay order (or subscription for monthly)
+    4. Create a Razorpay order
     5. Return order_id + razorpay_key_id to frontend
 
     Idempotency: send an `Idempotency-Key` header (e.g. a UUID generated once per
@@ -148,7 +144,6 @@ class CreateOrderView(generics.GenericAPIView):
 
         campaign = data["campaign_slug"]  # Already resolved to Campaign object
         amount_paise = data["amount"] * 100  # Convert INR → paise
-        frequency = data["frequency"]
         donor_snapshot = build_donor_snapshot(data)
 
         try:
@@ -185,79 +180,32 @@ class CreateOrderView(generics.GenericAPIView):
                     "user_agent": request.META.get("HTTP_USER_AGENT", "")[:500],
                 }
 
-                # ─── One-time payment ──────────────────────────────────────
-                if frequency == Donation.Frequency.ONE_TIME:
-                    rz_order = create_order(
-                        amount_paise=amount_paise,
-                        receipt=receipt,
-                    )
+                rz_order = create_order(
+                    amount_paise=amount_paise,
+                    receipt=receipt,
+                )
 
-                    donation = Donation.objects.create(
-                        frequency=Donation.Frequency.ONE_TIME,
-                        razorpay_order_id=rz_order["id"],
-                        **common,
-                    )
+                donation = Donation.objects.create(
+                    frequency=Donation.Frequency.ONE_TIME,
+                    razorpay_order_id=rz_order["id"],
+                    **common,
+                )
 
-                    return Response({
-                        "success": True,
-                        "type": "one_time",
-                        "donation_id": str(donation.id),
-                        "razorpay_order_id": rz_order["id"],
-                        "razorpay_key_id": settings.RAZORPAY_KEY_ID,
-                        "amount_paise": amount_paise,
-                        "currency": "INR",
-                        "donor": {
-                            "name": donor_snapshot["full_name"],
-                            "email": donor_snapshot["email"],
-                            "phone": donor_snapshot["phone"],
-                        },
-                        "campaign": campaign.name,
-                    }, status=status.HTTP_201_CREATED)
-
-                # ─── Monthly subscription ──────────────────────────────────
-                else:
-                    # Create a Razorpay plan then subscription
-                    rz_plan = create_plan(
-                        name=f"Monthly donation - {campaign.name}",
-                        amount_paise=amount_paise,
-                    )
-
-                    rz_subscription = create_subscription(
-                        plan_id=rz_plan["id"],
-                    )
-
-                    subscription = Subscription.objects.create(
-                        donor=donor,
-                        campaign=campaign,
-                        amount_paise=amount_paise,
-                        razorpay_subscription_id=rz_subscription["id"],
-                        razorpay_plan_id=rz_plan["id"],
-                        status=Subscription.Status.CREATED,
-                    )
-
-                    # First donation cycle row — marked paid by subscription.charged
-                    donation = Donation.objects.create(
-                        frequency=Donation.Frequency.MONTHLY,
-                        razorpay_subscription_id=rz_subscription["id"],
-                        subscription=subscription,
-                        **common,
-                    )
-
-                    return Response({
-                        "success": True,
-                        "type": "subscription",
-                        "donation_id": str(donation.id),
-                        "razorpay_subscription_id": rz_subscription["id"],
-                        "razorpay_key_id": settings.RAZORPAY_KEY_ID,
-                        "amount_paise": amount_paise,
-                        "currency": "INR",
-                        "donor": {
-                            "name": donor_snapshot["full_name"],
-                            "email": donor_snapshot["email"],
-                            "phone": donor_snapshot["phone"],
-                        },
-                        "campaign": campaign.name,
-                    }, status=status.HTTP_201_CREATED)
+                return Response({
+                    "success": True,
+                    "type": "one_time",
+                    "donation_id": str(donation.id),
+                    "razorpay_order_id": rz_order["id"],
+                    "razorpay_key_id": settings.RAZORPAY_KEY_ID,
+                    "amount_paise": amount_paise,
+                    "currency": "INR",
+                    "donor": {
+                        "name": donor_snapshot["full_name"],
+                        "email": donor_snapshot["email"],
+                        "phone": donor_snapshot["phone"],
+                    },
+                    "campaign": campaign.name,
+                }, status=status.HTTP_201_CREATED)
 
         except Exception as exc:
             logger.exception("Failed to create Razorpay order: %s", exc)
@@ -341,56 +289,6 @@ class VerifyPaymentView(generics.GenericAPIView):
             "success": True,
             "message": "Payment verified. Your receipt will be emailed shortly.",
             "donation_id": str(donation.id),
-        })
-
-
-class VerifySubscriptionView(generics.GenericAPIView):
-    """
-    POST /api/v1/donations/verify-subscription/
-    Verify the first payment of a monthly subscription.
-    """
-
-    serializer_class = VerifySubscriptionSerializer
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    throttle_classes = [DonationThrottle]
-
-    def post(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-
-        is_valid = verify_subscription_payment_signature(
-            razorpay_payment_id=data["razorpay_payment_id"],
-            razorpay_subscription_id=data["razorpay_subscription_id"],
-            razorpay_signature=data["razorpay_signature"],
-        )
-
-        if not is_valid:
-            return Response(
-                {"success": False, "message": "We couldn't confirm your monthly donation. If money was deducted from your account, please contact us and we'll sort it out."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        subscription = Subscription.objects.filter(
-            razorpay_subscription_id=data["razorpay_subscription_id"]
-        ).first()
-        if subscription is None:
-            return Response(
-                {"success": False, "message": "We couldn't find this monthly donation. If you were charged, please contact us and we'll sort it out."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        Subscription.objects.filter(
-            pk=subscription.pk, status=Subscription.Status.CREATED
-        ).update(status=Subscription.Status.AUTHENTICATED, updated_at=timezone.now())
-
-        first_cycle = subscription.donation_cycles.order_by("created_at").first()
-
-        return Response({
-            "success": True,
-            "message": "Subscription activated. Your receipt will be emailed shortly.",
-            "donation_id": str(first_cycle.id) if first_cycle else None,
         })
 
 

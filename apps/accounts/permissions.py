@@ -25,7 +25,6 @@ CAPABILITIES = {
         "donations.view",        # donations, donors, receipts: anything with donor PII
         "donations.manage",      # resend / regenerate receipts
         "donations.export",      # donation and donor CSVs
-        "subscriptions.manage",
         "transactions.view",
         "reconciliation.view",
         "reports.view",

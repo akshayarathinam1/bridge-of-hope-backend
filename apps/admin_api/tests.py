@@ -55,7 +55,6 @@ class AdminApiTests(TestCase):
             ("get", "donor-list", []), ("get", "donor-detail", donor), ("get", "donor-export", []),
             ("get", "receipt-list", []), ("get", "receipt-detail", [1]), ("get", "receipt-download", [1]),
             ("post", "receipt-resend", [1]), ("post", "receipt-regenerate", [1]),
-            ("get", "subscription-list", []), ("post", "subscription-cancel", [self.donation.pk]),
             ("post", "campaign-list", []), ("patch", "campaign-detail", [self.campaign.pk]),
             ("delete", "campaign-detail", [self.campaign.pk]),
             ("get", "user-list", []), ("patch", "user-deactivate", [self.superadmin.pk]),
@@ -80,7 +79,7 @@ class AdminApiTests(TestCase):
 
     def test_superadmin_reaches_every_area(self):
         self.client.force_authenticate(self.superadmin)
-        for name in ["dashboard", "donation-list", "donor-list", "receipt-list", "subscription-list",
+        for name in ["dashboard", "donation-list", "donor-list", "receipt-list",
                      "user-list", "campaign-list", "content-program-list", "inquiry-list"]:
             with self.subTest(endpoint=name):
                 self.assertEqual(self.client.get(reverse(f"admin_api:{name}")).status_code, 200)

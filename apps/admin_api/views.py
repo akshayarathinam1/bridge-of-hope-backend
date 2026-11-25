@@ -6,7 +6,7 @@ src/lib/permissions.ts):
 - Staff (is_staff)          → overview totals (no donor names), CMS content, enquiries,
                               campaign totals (read only)
 - SuperAdmin (is_superuser) → also donations, donors, receipts, exports,
-                              campaigns, subscriptions, user management
+                              campaigns, user management
 """
 
 import csv
@@ -37,8 +37,7 @@ from apps.content.models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
     Program, GalleryImage, Event, FAQ, PolicyPage,
 )
-from apps.donations.models import Donation, Subscription
-from apps.donations.razorpay_client import cancel_subscription
+from apps.donations.models import Donation
 from apps.donors.models import Donor
 from apps.inquiries.models import Inquiry
 from apps.receipts.models import Receipt
@@ -155,12 +154,6 @@ def dashboard_alerts(request) -> list[dict]:
             alerts.append({"kind": "payment_failed", "tone": "danger", "href": "/donations",
                            "title": f"{failed} payment{'s' if failed != 1 else ''} failed this week",
                            "body": "Donors may need help finishing their gift. Check the failure reasons under Donations."})
-    if has_capability(request.user, "subscriptions.manage"):
-        halted = Subscription.objects.filter(status=Subscription.Status.HALTED).count()
-        if halted:
-            alerts.append({"kind": "subscription_halted", "tone": "danger", "href": "/subscriptions",
-                           "title": f"{halted} monthly donation{'s' if halted != 1 else ''} stopped",
-                           "body": "Razorpay halted these after repeated failed charges. Ask the donor to update their payment method."})
     if has_capability(request.user, "enquiries.manage"):
         waiting = Inquiry.objects.filter(status=Inquiry.Status.NEW)                                  .exclude(inquiry_type=Inquiry.InquiryType.VOLUNTEER)
         oldest = waiting.order_by("created_at").first()
@@ -211,9 +204,6 @@ class DashboardStatsView(APIView):
                                    .filter(first_paid__isnull=False)
         donors = kpi(first_gifts, "first_paid", first_gifts.count(), this_month)
 
-        subs = Subscription.objects.all()
-        active = subs.filter(status=Subscription.Status.ACTIVE).count()
-
         recent = paid.select_related("donor", "campaign", "receipt").order_by("-paid_at", "-created_at")[:5]
         enquiries = Inquiry.objects.order_by("-created_at")[:3]
 
@@ -222,7 +212,6 @@ class DashboardStatsView(APIView):
                 "donations_inr": donations,
                 "donors": donors,
                 "successful_transactions": kpi(paid, "paid_at", paid.count(), this_month),
-                "active_monthly": kpi(subs, "created_at", active, this_month),
             },
             "alerts": dashboard_alerts(request),
             "activity": dashboard_activity(request),
@@ -372,11 +361,11 @@ def search_donations(qs, term: str):
 
 
 class AdminDonationListView(generics.ListAPIView):
-    """GET /api/v1/admin/donations/ — ?status=&frequency=&campaign__slug=&from_date=&to_date=&search="""
+    """GET /api/v1/admin/donations/ — ?status=&campaign__slug=&from_date=&to_date=&search="""
     serializer_class = s.AdminDonationListSerializer
     permission_classes = [HasCapability("donations.view")]
     filter_backends = [DjangoFilterBackend, OrderingFilter]  # search is done by search_donations
-    filterset_fields = ["status", "frequency", "campaign__slug"]
+    filterset_fields = ["status", "campaign__slug"]
     ordering_fields = ["created_at", "paid_at", "amount_paise"]
     ordering = ["-created_at"]
 
@@ -404,7 +393,6 @@ class AdminDonationExportView(APIView):
     @extend_schema(
         parameters=[
             OpenApiParameter("status", OpenApiTypes.STR),
-            OpenApiParameter("frequency", OpenApiTypes.STR),
             OpenApiParameter("campaign__slug", OpenApiTypes.STR),
             *DATE_FILTERS,
         ],
@@ -412,7 +400,7 @@ class AdminDonationExportView(APIView):
     )
     def get(self, request, *args, **kwargs):
         qs = Donation.objects.select_related("donor", "campaign", "receipt").order_by("-created_at")
-        for param, field in [("status", "status"), ("frequency", "frequency"), ("campaign__slug", "campaign__slug")]:
+        for param, field in [("status", "status"), ("campaign__slug", "campaign__slug")]:
             if request.query_params.get(param):
                 qs = qs.filter(**{field: request.query_params[param]})
         qs = filter_by_date(qs, request)
@@ -422,7 +410,7 @@ class AdminDonationExportView(APIView):
                 receipt = getattr(d, "receipt", None)
                 yield [
                     d.id, d.donor.full_name, d.donor.email, d.donor.phone, d.donor.pan_number,
-                    d.campaign.name, d.amount_inr, d.refunded_inr, d.get_frequency_display(),
+                    d.campaign.name, d.amount_inr, d.refunded_inr,
                     d.get_status_display(), d.razorpay_order_id or "", d.razorpay_payment_id or "",
                     receipt.receipt_number if receipt else "",
                     d.created_at.strftime("%Y-%m-%d %H:%M:%S") if d.created_at else "",
@@ -431,55 +419,9 @@ class AdminDonationExportView(APIView):
 
         return csv_response("donations_export", [
             "Donation ID", "Donor Name", "Donor Email", "Donor Phone", "PAN Number",
-            "Campaign", "Amount (INR)", "Refunded (INR)", "Frequency", "Status",
+            "Campaign", "Amount (INR)", "Refunded (INR)", "Status",
             "Razorpay Order ID", "Razorpay Payment ID", "Receipt Number", "Date Created", "Date Paid",
         ], rows())
-
-
-# ---------------------------------------------------------------------------
-# Subscriptions
-# ---------------------------------------------------------------------------
-
-class AdminSubscriptionListView(generics.ListAPIView):
-    """GET /api/v1/admin/subscriptions/"""
-    serializer_class = s.AdminSubscriptionSerializer
-    permission_classes = [HasCapability("subscriptions.manage")]
-    filterset_fields = ["status", "campaign__slug"]
-    search_fields = ["donor__full_name", "donor__email", "razorpay_subscription_id"]
-    ordering_fields = ["created_at", "amount_paise", "paid_cycles"]
-    ordering = ["-created_at"]
-    queryset = Subscription.objects.select_related("donor", "campaign")
-
-
-class AdminSubscriptionCancelView(generics.GenericAPIView):
-    """POST /api/v1/admin/subscriptions/<uuid>/cancel/ — SuperAdmin only."""
-    permission_classes = [HasCapability("subscriptions.manage")]
-    queryset = Subscription.objects.all()
-
-    @ACTION_SCHEMA
-    def post(self, request, *args, **kwargs):
-        subscription = self.get_object()
-        if subscription.status in (Subscription.Status.CANCELLED, Subscription.Status.COMPLETED):
-            return Response(
-                {"success": False, "message": f"Subscription is already {subscription.status}."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        # Cancel at Razorpay first: if that fails the donor would keep being charged,
-        # so the local status must not say "cancelled".
-        try:
-            cancel_subscription(subscription.razorpay_subscription_id)
-        except Exception as exc:
-            logger.exception("Razorpay cancel failed for %s: %s", subscription.razorpay_subscription_id, exc)
-            return Response(
-                {"success": False, "message": "Razorpay could not cancel the subscription. Please try again."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
-
-        subscription.status = Subscription.Status.CANCELLED
-        subscription.cancelled_at = timezone.now()
-        subscription.save(update_fields=["status", "cancelled_at", "updated_at"])
-        return Response({"success": True, "message": "Subscription cancelled."})
 
 
 # ---------------------------------------------------------------------------

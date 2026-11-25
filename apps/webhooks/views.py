@@ -12,9 +12,6 @@ Security:
 Events handled:
 - payment.captured                    → mark donation paid, queue receipt task
 - payment.failed                      → mark donation failed
-- subscription.charged                → mark/create the cycle donation, queue receipt task
-- subscription.activated              → mark subscription active
-- subscription.cancelled / halted / completed → update subscription status
 - refund.processed                    → record a refund made in the Razorpay dashboard, once per refund id
 """
 
@@ -22,7 +19,6 @@ import json
 import logging
 
 from django.db import IntegrityError, transaction
-from django.db.models import F
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -33,7 +29,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.donations.models import Donation, Subscription, PaymentEvent
+from apps.donations.models import Donation, PaymentEvent
 from apps.donations.razorpay_client import verify_webhook_signature
 from apps.donations.services import add_to_campaign_total, apply_refund
 
@@ -105,11 +101,6 @@ class RazorpayWebhookView(APIView):
         handler = {
             "payment.captured": self._handle_payment_captured,
             "payment.failed": self._handle_payment_failed,
-            "subscription.charged": self._handle_subscription_charged,
-            "subscription.activated": self._handle_subscription_activated,
-            "subscription.cancelled": self._handle_subscription_cancelled,
-            "subscription.halted": self._handle_subscription_halted,
-            "subscription.completed": self._handle_subscription_completed,
             "refund.processed": self._handle_refund,
         }.get(event_type)
 
@@ -155,7 +146,6 @@ class RazorpayWebhookView(APIView):
             )
 
         if donation is None:
-            # Subscription payments are matched by subscription.charged instead
             logger.info("payment.captured %s has no matching one-time order", razorpay_payment_id)
             return
 
@@ -200,93 +190,6 @@ class RazorpayWebhookView(APIView):
                 updated_at=timezone.now(),
             )
             logger.info("payment.failed recorded for order %s", razorpay_order_id)
-
-    def _handle_subscription_charged(self, payload: dict):
-        """
-        subscription.charged — a monthly subscription billing cycle completed.
-        The first charge pays the cycle row made at checkout; later charges get a new row.
-        """
-        payment = payload["payload"]["payment"]["entity"]
-        subscription_entity = payload["payload"]["subscription"]["entity"]
-        razorpay_subscription_id = subscription_entity["id"]
-        razorpay_payment_id = payment["id"]
-        amount_paise = payment["amount"]
-
-        subscription = (
-            Subscription.objects.select_for_update()
-            .filter(razorpay_subscription_id=razorpay_subscription_id)
-            .first()
-        )
-        if subscription is None:
-            logger.error("No subscription found: %s", razorpay_subscription_id)
-            return
-
-        donation = (
-            Donation.objects.select_for_update()
-            .filter(razorpay_payment_id=razorpay_payment_id)
-            .first()
-        )
-        if donation is not None and donation.status == Donation.Status.PAID:
-            return  # This charge was already recorded
-
-        if donation is None:
-            donation = (
-                Donation.objects.select_for_update()
-                .filter(
-                    subscription=subscription,
-                    status=Donation.Status.CREATED,
-                    razorpay_payment_id__isnull=True,
-                )
-                .order_by("created_at")
-                .first()
-            )
-
-        if donation is None:
-            first_cycle = subscription.donation_cycles.order_by("created_at").first()
-            donation = Donation(
-                donor=subscription.donor,
-                campaign=subscription.campaign,
-                frequency=Donation.Frequency.MONTHLY,
-                razorpay_subscription_id=razorpay_subscription_id,
-                subscription=subscription,
-                notes={"donor": first_cycle.notes.get("donor", {})} if first_cycle else {},
-            )
-
-        donation.amount_paise = amount_paise
-        donation.status = Donation.Status.PAID
-        donation.razorpay_payment_id = razorpay_payment_id
-        donation.paid_at = timezone.now()
-        donation.save()
-
-        add_to_campaign_total(donation)
-        Subscription.objects.filter(pk=subscription.pk).update(
-            paid_cycles=F("paid_cycles") + 1,
-            status=Subscription.Status.ACTIVE,
-            updated_at=timezone.now(),
-        )
-        _queue_receipt(donation.id)
-
-    def _set_subscription_status(self, payload: dict, new_status: str, **extra):
-        sub = payload["payload"]["subscription"]["entity"]
-        Subscription.objects.filter(
-            razorpay_subscription_id=sub["id"]
-        ).update(status=new_status, updated_at=timezone.now(), **extra)
-
-    def _handle_subscription_activated(self, payload: dict):
-        sub = payload["payload"]["subscription"]["entity"]
-        Subscription.objects.filter(
-            razorpay_subscription_id=sub["id"],
-            status__in=[Subscription.Status.CREATED, Subscription.Status.AUTHENTICATED],
-        ).update(status=Subscription.Status.ACTIVE, updated_at=timezone.now())
-
-    def _handle_subscription_cancelled(self, payload: dict):
-        self._set_subscription_status(payload, Subscription.Status.CANCELLED, cancelled_at=timezone.now())
-
-    def _handle_subscription_halted(self, payload: dict):
-        self._set_subscription_status(payload, Subscription.Status.HALTED)
-
-    def _handle_subscription_completed(self, payload: dict):
-        self._set_subscription_status(payload, Subscription.Status.COMPLETED)
 
     def _handle_refund(self, payload: dict):
         """

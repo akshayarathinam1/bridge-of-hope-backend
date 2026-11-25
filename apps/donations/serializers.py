@@ -6,7 +6,7 @@ from django.conf import settings
 from apps.donors.serializers import DonorSerializer
 from apps.donors.models import Donor
 from apps.campaigns.models import Campaign
-from .models import Donation, Subscription
+from .models import Donation
 
 
 class CreateOrderSerializer(serializers.Serializer):
@@ -35,10 +35,6 @@ class CreateOrderSerializer(serializers.Serializer):
         help_text="Amount in INR (not paise)"
     )
     campaign_slug = serializers.SlugField()
-    frequency = serializers.ChoiceField(
-        choices=Donation.Frequency.choices,
-        default=Donation.Frequency.ONE_TIME
-    )
 
     def validate_campaign_slug(self, value: str) -> Campaign:
         try:
@@ -66,13 +62,6 @@ class VerifyPaymentSerializer(serializers.Serializer):
     razorpay_signature = serializers.CharField()
 
 
-class VerifySubscriptionSerializer(serializers.Serializer):
-    """Verify a subscription payment."""
-    razorpay_payment_id = serializers.CharField()
-    razorpay_subscription_id = serializers.CharField()
-    razorpay_signature = serializers.CharField()
-
-
 class DonationSerializer(serializers.ModelSerializer):
     """Public-facing donation serializer (used in receipts / history)."""
 
@@ -88,17 +77,3 @@ class DonationSerializer(serializers.ModelSerializer):
             "razorpay_order_id", "razorpay_payment_id",
         ]
 
-
-class SubscriptionSerializer(serializers.ModelSerializer):
-    amount_inr = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Subscription
-        fields = [
-            "id", "campaign", "amount_inr", "status",
-            "total_cycles", "paid_cycles", "created_at",
-            "razorpay_subscription_id",
-        ]
-
-    def get_amount_inr(self, obj) -> float:
-        return obj.amount_paise / 100

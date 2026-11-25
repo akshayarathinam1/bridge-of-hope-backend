@@ -249,24 +249,14 @@ class DonateFlowTests(TestCase):
         self.campaign.refresh_from_db()
         self.assertEqual(self.campaign.raised_paise, 30000)
 
-    def test_subscription_first_charge_pays_checkout_row(self):
-        with mock.patch("apps.donations.views.create_plan", return_value={"id": "plan_1"}), \
-                mock.patch("apps.donations.views.create_subscription", return_value={"id": "sub_1"}):
-            self._create({**self.order_body, "frequency": "monthly"})
-
-        charge = lambda evt, pay: self._webhook(evt, "subscription.charged", {  # noqa: E731
-            "payment": {"entity": {"id": pay, "amount": 50000}},
-            "subscription": {"entity": {"id": "sub_1"}},
-        })
-        with self.captureOnCommitCallbacks(execute=True):
-            charge("evt_7", "pay_m1")
-        with self.captureOnCommitCallbacks(execute=True):
-            charge("evt_8", "pay_m2")
-
-        self.assertEqual(Donation.objects.count(), 2)  # checkout row reused, one new cycle
-        self.assertFalse(Donation.objects.filter(status=Donation.Status.CREATED).exists())
-        self.assertEqual(Subscription.objects.get().paid_cycles, 2)
-        self.assertEqual(Receipt.objects.count(), 2)
+    def test_monthly_giving_is_not_offered(self):
+        response = self._create({**self.order_body, "frequency": "monthly"})
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertIn("razorpay_order_id", response.data)
+        self.assertNotIn("razorpay_subscription_id", response.data)
+        self.assertEqual(Donation.objects.get().frequency, Donation.Frequency.ONE_TIME)
+        self.assertEqual(Subscription.objects.count(), 0)
+        self.assertEqual(self.client.post("/api/v1/donations/verify-subscription/", {}, format="json").status_code, 404)
 
     # ── status + receipt download ───────────────────────────────────────
 

@@ -11,7 +11,7 @@ from apps.content.models import (
     HeroSection, ImpactStat, AboutSection, TeamMember,
     Program, GalleryImage, Event, FAQ, PolicyPage,
 )
-from apps.donations.models import Donation, Subscription
+from apps.donations.models import Donation
 from apps.donors.models import Donor
 from apps.inquiries.models import Inquiry
 from apps.receipts.models import Receipt
@@ -20,7 +20,7 @@ User = get_user_model()
 
 
 # ---------------------------------------------------------------------------
-# Donations / subscriptions
+# Donations
 # ---------------------------------------------------------------------------
 
 ANONYMOUS_NAME = "Anonymous donor"
@@ -57,7 +57,7 @@ class AdminDonationListSerializer(serializers.ModelSerializer):
         model = Donation
         fields = [
             "id", "donor_name", "donor_email", "is_anonymous", "campaign_name", "campaign_slug",
-            "amount_inr", "refunded_inr", "frequency", "status",
+            "amount_inr", "refunded_inr", "status",
             "transaction_id", "receipt_number", "created_at", "paid_at",
         ]
 
@@ -95,25 +95,19 @@ class AdminDonorSummarySerializer(serializers.ModelSerializer):
 
 
 class AdminDonationDetailSerializer(AdminDonationListSerializer):
-    """Detail: the real donor (needed for the 80G receipt), plus subscription, receipt and payment."""
+    """Detail: the real donor (needed for the 80G receipt), plus receipt and payment."""
     donor = AdminDonorSummarySerializer(read_only=True)
-    subscription = serializers.SerializerMethodField()
     receipt = serializers.SerializerMethodField()
     transaction = serializers.SerializerMethodField()
 
     class Meta(AdminDonationListSerializer.Meta):
-        fields = AdminDonationListSerializer.Meta.fields + ["donor", "subscription", "receipt", "transaction"]
+        fields = AdminDonationListSerializer.Meta.fields + ["donor", "receipt", "transaction"]
 
     def get_donor_name(self, obj) -> str:
         return obj.donor.full_name
 
     def get_donor_email(self, obj) -> str:
         return obj.donor.email
-
-    @extend_schema_field(serializers.DictField(allow_null=True))
-    def get_subscription(self, obj):
-        sub = obj.subscription
-        return {"id": str(sub.id), "status": sub.status, "paid_cycles": sub.paid_cycles} if sub else None
 
     @extend_schema_field(AdminReceiptSummarySerializer(allow_null=True))
     def get_receipt(self, obj):
@@ -130,24 +124,6 @@ class AdminDonationDetailSerializer(AdminDonationListSerializer):
             "status": TRANSACTION_STATUS[obj.status],
             "paid_at": obj.paid_at,
         }
-
-
-class AdminSubscriptionSerializer(serializers.ModelSerializer):
-    donor_name = serializers.CharField(source="donor.full_name", read_only=True)
-    donor_email = serializers.CharField(source="donor.email", read_only=True)
-    campaign_name = serializers.CharField(source="campaign.name", read_only=True)
-    amount_inr = serializers.SerializerMethodField()
-
-    class Meta:
-        model = Subscription
-        fields = [
-            "id", "donor_name", "donor_email", "campaign_name", "amount_inr",
-            "status", "paid_cycles", "total_cycles", "razorpay_subscription_id",
-            "created_at", "cancelled_at",
-        ]
-
-    def get_amount_inr(self, obj) -> float:
-        return obj.amount_paise / 100
 
 
 # ---------------------------------------------------------------------------
