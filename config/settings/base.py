@@ -20,6 +20,12 @@ SECRET_KEY = config("DJANGO_SECRET_KEY")
 DEBUG = config("DEBUG", default=False, cast=bool)
 ALLOWED_HOSTS = config("ALLOWED_HOSTS", default="localhost,127.0.0.1", cast=Csv())
 
+# Django's own admin site and the Swagger/ReDoc API docs (config/urls.py). On by default only
+# when DEBUG is on, so production hides them unless switched on explicitly.
+DJANGO_ADMIN_ENABLED = config("DJANGO_ADMIN_ENABLED", default=DEBUG, cast=bool)
+DJANGO_ADMIN_PATH = config("DJANGO_ADMIN_PATH", default="bh-admin/").strip("/") + "/"
+API_DOCS_ENABLED = config("API_DOCS_ENABLED", default=DEBUG, cast=bool)
+
 # ---------------------------------------------------------------------------
 # Applications
 # ---------------------------------------------------------------------------
@@ -72,6 +78,7 @@ MIDDLEWARE = [
     "axes.middleware.AxesMiddleware",  # Must be after AuthenticationMiddleware
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
+    "config.security.SecurityHeadersMiddleware",
 ]
 
 ROOT_URLCONF = "config.urls"

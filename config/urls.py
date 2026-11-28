@@ -19,9 +19,6 @@ urlpatterns = [
     # Health check (uptime monitor)
     path("health/", health),
 
-    # Admin (use non-default URL in production)
-    path("bh-admin/", admin.site.urls),
-
     # API v1
     path("api/v1/", include([
         # Auth
@@ -49,11 +46,21 @@ urlpatterns = [
         path("admin/", include("apps.admin_api.urls")),
     ])),
 
-    # API Schema & Docs
-    path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
-    path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
-    path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
 ]
+
+# Django's built-in admin signs in with a password only, skipping the emailed-code sign-in the
+# dashboard uses, so it is off in production unless DJANGO_ADMIN_ENABLED=True. DJANGO_ADMIN_PATH
+# moves it somewhere hard to guess.
+if settings.DJANGO_ADMIN_ENABLED:
+    urlpatterns.append(path(settings.DJANGO_ADMIN_PATH, admin.site.urls))
+
+# API docs list every endpoint; off in production unless API_DOCS_ENABLED=True.
+if settings.API_DOCS_ENABLED:
+    urlpatterns += [
+        path("api/schema/", SpectacularAPIView.as_view(), name="schema"),
+        path("api/docs/", SpectacularSwaggerView.as_view(url_name="schema"), name="swagger-ui"),
+        path("api/redoc/", SpectacularRedocView.as_view(url_name="schema"), name="redoc"),
+    ]
 
 # Serve media in development
 if settings.DEBUG:

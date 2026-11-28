@@ -7,7 +7,7 @@ setuptools>=70.0.0
 
 # Core Framework
 Django==5.2.19
-djangorestframework==3.15.2
+djangorestframework==3.18.2
 django-cors-headers==4.6.0
 
 # Database (psycopg3 — Django 5.1+ supports it natively)
@@ -18,7 +18,7 @@ python-decouple==3.8
 dj-database-url==2.3.0
 
 # Authentication
-djangorestframework-simplejwt==5.3.1
+djangorestframework-simplejwt==5.5.1
 
 # Celery (Background Tasks)
 celery==5.4.0

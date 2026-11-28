@@ -8,6 +8,19 @@ from .base import *  # noqa
 
 DEBUG = False
 
+# Hidden in production unless switched on explicitly, even if the DEBUG env var was left True.
+DJANGO_ADMIN_ENABLED = config("DJANGO_ADMIN_ENABLED", default=False, cast=bool)
+API_DOCS_ENABLED = config("API_DOCS_ENABLED", default=False, cast=bool)
+
+# Development settings open CORS to every site; make sure nothing carries that over.
+CORS_ALLOW_ALL_ORIGINS = False
+
+# Refuse to start with a missing, placeholder or short secret key, or a wildcard host.
+if len(SECRET_KEY) < 32 or SECRET_KEY.startswith(("your-", "django-insecure", "change")):  # noqa: F405
+    raise RuntimeError("DJANGO_SECRET_KEY is missing or too weak for production (use 50 random characters).")
+if "*" in ALLOWED_HOSTS:  # noqa: F405
+    raise RuntimeError("ALLOWED_HOSTS must list the real host names in production, not '*'.")
+
 # ---------------------------------------------------------------------------
 # Security Headers
 # ---------------------------------------------------------------------------
@@ -17,10 +30,13 @@ SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_HTTPONLY = True
 X_FRAME_OPTIONS = "DENY"
 SECURE_CONTENT_TYPE_NOSNIFF = True
-SECURE_BROWSER_XSS_FILTER = True
+SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
+SECURE_CROSS_ORIGIN_OPENER_POLICY = "same-origin"
 
 # Render sits behind exactly one proxy. Without this, DRF throttles key on the
 # whole client-supplied X-Forwarded-For header, so anyone can bypass the

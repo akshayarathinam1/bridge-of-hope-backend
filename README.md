@@ -140,7 +140,7 @@ celery -A config.celery worker --loglevel=info
 ### 6. Visit
 
 - **API Docs**: http://localhost:8000/api/docs/
-- **Admin Panel**: http://localhost:8000/bh-admin/
+- **Admin Panel**: http://localhost:8000/bh-admin/ (development only; in production set `DJANGO_ADMIN_ENABLED=True` to turn it on)
 - **ReDoc**: http://localhost:8000/api/redoc/
 
 ---

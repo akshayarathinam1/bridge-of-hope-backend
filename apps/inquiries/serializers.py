@@ -7,6 +7,9 @@ from .models import Inquiry
 class InquiryCreateSerializer(serializers.ModelSerializer):
     """Public form submission — validated but no auth required."""
 
+    # The model's TextField has no limit; cap what anyone on the internet can store.
+    message = serializers.CharField(max_length=5000)
+
     class Meta:
         model = Inquiry
         fields = [
