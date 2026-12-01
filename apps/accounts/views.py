@@ -15,6 +15,7 @@ from .serializers import (
     OtpResendSerializer,
     OtpVerifySerializer,
     UserProfileSerializer,
+    UserProfileUpdateSerializer,
 )
 
 
@@ -87,13 +88,27 @@ class OtpResendView(generics.GenericAPIView):
         return Response({"success": True, "message": "We sent a new code."})
 
 
-class UserProfileView(generics.RetrieveAPIView):
-    """GET /api/v1/auth/me/ — current user profile and role."""
-    serializer_class = UserProfileSerializer
+class UserProfileView(generics.RetrieveUpdateAPIView):
+    """
+    GET   /api/v1/auth/me/ — current user profile and role.
+    PATCH /api/v1/auth/me/ {first_name?, last_name?, email?} — edit your own profile;
+          returns the full profile, like GET.
+    """
     permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "patch", "head", "options"]
+
+    def get_serializer_class(self):
+        return UserProfileUpdateSerializer if self.request.method == "PATCH" else UserProfileSerializer
 
     def get_object(self):
         return self.request.user
+
+    def update(self, request, *args, **kwargs):
+        user = self.get_object()
+        serializer = UserProfileUpdateSerializer(user, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(UserProfileSerializer(user).data)
 
 
 class LogoutView(generics.GenericAPIView):

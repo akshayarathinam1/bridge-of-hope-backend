@@ -150,3 +150,51 @@ class OtpResendDeliveryTests(TestCase):
     @override_settings(RESEND_API_KEY="")
     def test_missing_api_key_returns_503(self):
         self.assertEqual(self.post_request().status_code, 503)
+
+
+class ProfileUpdateTests(TestCase):
+    """PATCH /api/v1/auth/me/ — the dashboard's Settings → Profile form."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("akshaya", "me@example.com", first_name="Akshaya", is_staff=True)
+        self.other = User.objects.create_user("other", "Other@example.com", is_staff=True)
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.url = reverse("user_profile")
+
+    def test_updates_name_and_email_and_returns_full_profile(self):
+        response = self.client.patch(self.url, {"first_name": "Akshaya", "last_name": "R", "email": "new@example.com"},
+                                     format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(response.data["last_name"], "R")
+        self.assertEqual(response.data["email"], "new@example.com")
+        self.assertEqual(response.data["username"], "akshaya")
+        self.assertIn("role", response.data)
+        self.user.refresh_from_db()
+        self.assertEqual((self.user.last_name, self.user.email), ("R", "new@example.com"))
+
+    def test_keeping_own_email_is_allowed(self):
+        response = self.client.patch(self.url, {"email": "ME@example.com"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+
+    def test_email_taken_by_someone_else_is_a_field_error(self):
+        response = self.client.patch(self.url, {"email": "other@example.com"}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("email", response.data["errors"])
+
+    def test_blank_first_name_is_rejected(self):
+        response = self.client.patch(self.url, {"first_name": "  "}, format="json")
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("first_name", response.data["errors"])
+
+    def test_username_and_role_cannot_be_changed(self):
+        self.client.patch(self.url, {"username": "hacker", "is_superuser": True}, format="json")
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "akshaya")
+        self.assertFalse(self.user.is_superuser)
+
+    def test_put_is_not_allowed(self):
+        self.assertEqual(self.client.put(self.url, {"first_name": "X"}, format="json").status_code, 405)
+
+    def test_requires_sign_in(self):
+        self.assertEqual(APIClient().patch(self.url, {"first_name": "X"}, format="json").status_code, 401)
