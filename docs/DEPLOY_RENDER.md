@@ -123,6 +123,7 @@ Push to `main`. Render rebuilds automatically, and `build.sh` applies any new mi
 
 | Symptom in the Render log | Fix |
 |---------------------------|-----|
+| `ModuleNotFoundError: No module named 'app'` (log shows `Running 'gunicorn app:app'`) | The service was created with Render's default commands. In *Settings*, set Build Command to `bash build.sh` and Start Command to the gunicorn command in Option B, then redeploy |
 | `DJANGO_SECRET_KEY is missing or too weak` | Set a 50-character random key |
 | `UndefinedValueError: AWS_ACCESS_KEY_ID not found` | Add all four `AWS_*` variables |
 | `DisallowedHost` / 400 Bad Request | Add the domain to `ALLOWED_HOSTS` |
