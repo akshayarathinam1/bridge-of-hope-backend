@@ -313,6 +313,16 @@ class AdminApiTests(TestCase):
                                      "role": "admin"}, format="json")
         self.assertEqual(dup.status_code, 400)
         self.assertIn("email", dup.data["errors"])
+        self.assertEqual(str(dup.data["errors"]["email"][0]), "Someone already uses this email.")
+        self.assertEqual(len(mail.outbox), 1)
+
+        # A deactivated account still holds its email; the error names it so it can be reactivated
+        User.objects.filter(username="priya").update(is_active=False)
+        dup = self.client.post(url, {"username": "priya3", "email": "priya@example.com", "first_name": "P",
+                                     "role": "admin"}, format="json")
+        self.assertEqual(dup.status_code, 400)
+        self.assertIn("@priya", str(dup.data["errors"]["email"][0]))
+        self.assertIn("Reactivate", str(dup.data["errors"]["email"][0]))
         self.assertEqual(len(mail.outbox), 1)
 
         # Staff can't add users, and nothing is sent

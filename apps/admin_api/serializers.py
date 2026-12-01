@@ -361,7 +361,15 @@ class AdminUserSerializer(serializers.ModelSerializer):
         taken = User.objects.filter(email__iexact=value)
         if self.instance is not None:
             taken = taken.exclude(pk=self.instance.pk)
-        if taken.exists():
+        existing = taken.first()
+        if existing is not None:
+            # Deactivated accounts keep their email, so a SuperAdmin re-adding someone would
+            # otherwise hit a dead end. Point them at the account to reactivate instead.
+            if not existing.is_active:
+                raise serializers.ValidationError(
+                    f"A deactivated account (@{existing.username}) uses this email. "
+                    "Reactivate it from the list instead of adding a new one."
+                )
             raise serializers.ValidationError("Someone already uses this email.")
         return value
 
