@@ -263,6 +263,10 @@ RAZORPAY_KEY_ID = config("RAZORPAY_KEY_ID", default="")
 RAZORPAY_KEY_SECRET = config("RAZORPAY_KEY_SECRET", default="")
 RAZORPAY_WEBHOOK_SECRET = config("RAZORPAY_WEBHOOK_SECRET", default="")
 
+# Temporary manual bank-transfer donations (while Razorpay is not live).
+# Turns on POST /donations/bank-transfer/ and /donations/<id>/bank-reference/.
+BANK_TRANSFER_ENABLED = config("BANK_TRANSFER_ENABLED", default=False, cast=bool)
+
 # ---------------------------------------------------------------------------
 # Organization Info (used in 80G receipts)
 # ---------------------------------------------------------------------------

@@ -77,7 +77,7 @@ def build_receipt_context(receipt) -> dict:
         "amount_words": amount_to_words(donation.amount_paise // 100),
         "frequency": donation.get_frequency_display(),
         "campaign_name": donation.campaign.name,
-        "payment_id": donation.razorpay_payment_id or "",
+        "payment_id": donation.payment_reference,
         "payment_date": donation.paid_at,
 
         "donor_name": donor_field("full_name"),

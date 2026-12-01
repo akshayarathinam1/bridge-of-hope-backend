@@ -4,12 +4,22 @@ Tracks every donation order, payment event, and subscription.
 All amounts are stored in paise (1 INR = 100 paise).
 """
 
+import secrets
 import uuid
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 
 from apps.campaigns.models import Campaign
 from apps.donors.models import Donor
+
+# Unambiguous characters for the bank-transfer reference code (no 0/O, 1/I/L)
+REFERENCE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+BANK_TRANSFER = "bank_transfer"
+
+
+def generate_reference_code() -> str:
+    """Short code the donor writes in the bank transfer remarks, e.g. BOH-7F3K2."""
+    return "BOH-" + "".join(secrets.choice(REFERENCE_ALPHABET) for _ in range(5))
 
 
 class Donation(models.Model):
@@ -54,8 +64,21 @@ class Donation(models.Model):
         help_text="Donor asked to stay anonymous: hidden from lists, reports and the dashboard",
     )
     # From the Razorpay payment entity (payment.captured / payment.failed webhooks)
-    payment_method = models.CharField(max_length=20, blank=True, help_text="upi, card, netbanking, wallet")
+    payment_method = models.CharField(
+        max_length=20, blank=True, help_text="upi, card, netbanking, wallet, or bank_transfer"
+    )
     failure_reason = models.CharField(max_length=500, blank=True)
+
+    # Manual bank transfer (temporary launch flow, see BankTransferView)
+    reference_code = models.CharField(
+        max_length=12, unique=True, null=True, blank=True,
+        help_text="Code the donor puts in the transfer remarks, e.g. BOH-7F3K2",
+    )
+    bank_reference = models.CharField(
+        max_length=64, blank=True, db_index=True,
+        help_text="UTR / transaction ID of the bank transfer",
+    )
+    bank_reference_submitted_at = models.DateTimeField(null=True, blank=True)
 
     # Razorpay identifiers
     razorpay_order_id = models.CharField(max_length=100, unique=True, db_index=True, blank=True, null=True)
@@ -110,6 +133,15 @@ class Donation(models.Model):
     @property
     def is_paid(self) -> bool:
         return self.status == self.Status.PAID
+
+    @property
+    def is_bank_transfer(self) -> bool:
+        return self.payment_method == BANK_TRANSFER
+
+    @property
+    def payment_reference(self) -> str:
+        """Razorpay payment ID, or the bank UTR for a manual transfer (shown on receipts)."""
+        return self.razorpay_payment_id or self.bank_reference or self.reference_code or ""
 
     @property
     def net_amount_paise(self) -> int:

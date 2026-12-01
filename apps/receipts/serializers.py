@@ -9,7 +9,7 @@ class ReceiptSerializer(serializers.ModelSerializer):
     donor_email = serializers.CharField(source="donation.donor.email", read_only=True)
     amount_inr = serializers.FloatField(source="donation.amount_inr", read_only=True)
     campaign_name = serializers.CharField(source="donation.campaign.name", read_only=True)
-    payment_id = serializers.CharField(source="donation.razorpay_payment_id", read_only=True)
+    payment_id = serializers.CharField(source="donation.payment_reference", read_only=True)
 
     class Meta:
         model = Receipt

@@ -152,7 +152,8 @@ class Command(BaseCommand):
         for username, email, password, is_super in DEV_USERS:
             user, _ = User.objects.get_or_create(username=username)
             user.email = email
-            user.first_name = user.first_name or username.split("_")[1].title()
+            # "dev_staff" → "Staff"; a username without "_" (e.g. "akshaya") is used as-is.
+            user.first_name = user.first_name or username.split("_")[-1].title()
             user.is_staff = True
             user.is_superuser = is_super
             user.is_active = True

@@ -25,9 +25,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 
-from apps.donors.models import Donor
+from django.http import Http404
+
 from .models import Donation
 from .serializers import (
+    BankReferenceSerializer,
     CreateOrderSerializer,
     VerifyPaymentSerializer,
 )
@@ -35,7 +37,11 @@ from .razorpay_client import (
     create_order,
     verify_payment_signature,
 )
-from .services import build_donor_snapshot
+from .services import (
+    create_bank_transfer_donation,
+    get_or_create_donor,
+    pending_donation_fields,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,34 +70,26 @@ def get_client_ip(request) -> str:
     return request.META.get("REMOTE_ADDR", "")
 
 
-class CreateOrderView(generics.GenericAPIView):
+IDEMPOTENCY_PARAM = OpenApiParameter(
+    "Idempotency-Key", OpenApiTypes.STR, OpenApiParameter.HEADER,
+    description="Optional, 8-64 chars. Generate once per form submission; retries return the same donation.",
+)
+
+
+class IdempotentCreateMixin:
     """
-    POST /api/v1/donations/create-order/
-
-    1. Validate donor info and amount
-    2. Create the Donor record (existing donors are never modified by this public endpoint)
-    3. Create a Donation row (status=CREATED) holding a snapshot of the donor details
-    4. Create a Razorpay order
-    5. Return order_id + razorpay_key_id to frontend
-
-    Idempotency: send an `Idempotency-Key` header (e.g. a UUID generated once per
-    form submission). Retries with the same key and body return the original
-    response instead of creating a second order. Same key + different body → 422.
+    Idempotency for a create endpoint: send an `Idempotency-Key` header (e.g. a UUID
+    generated once per form submission). Retries with the same key and body return the
+    original response instead of creating a second donation. Same key + different body → 422.
+    Subclasses set `idempotency_scope` and implement `_create(request)`.
     """
 
-    serializer_class = CreateOrderSerializer
-    permission_classes = [AllowAny]
-    authentication_classes = []
-    throttle_classes = [DonationThrottle]
+    idempotency_scope = ""
 
-    @extend_schema(parameters=[OpenApiParameter(
-        "Idempotency-Key", OpenApiTypes.STR, OpenApiParameter.HEADER,
-        description="Optional, 8-64 chars. Generate once per form submission; retries return the same order.",
-    )])
-    def post(self, request, *args, **kwargs):
+    def _idempotent_post(self, request):
         key = request.headers.get("Idempotency-Key")
         if not key:
-            return self._create_order(request)
+            return self._create(request)
 
         if not IDEMPOTENCY_KEY_RE.match(key):
             return Response(
@@ -99,7 +97,7 @@ class CreateOrderView(generics.GenericAPIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        cache_key = f"idem:create-order:{key}"
+        cache_key = f"idem:{self.idempotency_scope}:{key}"
         fingerprint = hashlib.sha256(
             json.dumps(request.data, sort_keys=True, default=str).encode()
         ).hexdigest()
@@ -121,7 +119,7 @@ class CreateOrderView(generics.GenericAPIView):
             return response
 
         try:
-            response = self._create_order(request)
+            response = self._create(request)
         except Exception:
             cache.delete(cache_key)
             raise
@@ -137,56 +135,53 @@ class CreateOrderView(generics.GenericAPIView):
             )
         return response
 
-    def _create_order(self, request):
+
+class CreateOrderView(IdempotentCreateMixin, generics.GenericAPIView):
+    """
+    POST /api/v1/donations/create-order/
+
+    1. Validate donor info and amount
+    2. Create the Donor record (existing donors are never modified by this public endpoint)
+    3. Create a Donation row (status=CREATED) holding a snapshot of the donor details
+    4. Create a Razorpay order
+    5. Return order_id + razorpay_key_id to frontend
+
+    Idempotent via the `Idempotency-Key` header (see IdempotentCreateMixin).
+    """
+
+    serializer_class = CreateOrderSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [DonationThrottle]
+    idempotency_scope = "create-order"
+
+    @extend_schema(parameters=[IDEMPOTENCY_PARAM])
+    def post(self, request, *args, **kwargs):
+        return self._idempotent_post(request)
+
+    def _create(self, request):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
         campaign = data["campaign_slug"]  # Already resolved to Campaign object
         amount_paise = data["amount"] * 100  # Convert INR → paise
-        donor_snapshot = build_donor_snapshot(data)
 
         try:
             with transaction.atomic():
-                # ─── Get or create Donor ───────────────────────────────────
-                # An existing donor is matched by email but never updated here:
-                # anyone can type any email, so this endpoint must not change
-                # another person's stored name, PAN or address.
-                donor, _ = Donor.objects.get_or_create(
-                    email=data["email"],
-                    defaults={
-                        "full_name": data["full_name"],
-                        "phone": data.get("phone", ""),
-                        "address_line1": data.get("address_line1", ""),
-                        "address_line2": data.get("address_line2", ""),
-                        "city": data.get("city", ""),
-                        "state": data.get("state", ""),
-                        "pincode": data.get("pincode", ""),
-                        "pan_number": data.get("pan_number", ""),
-                        "wants_updates": data.get("wants_updates", True),
-                        "consent_given_at": timezone.now(),
-                    }
+                donor = get_or_create_donor(data)
+                common = pending_donation_fields(
+                    data, donor, get_client_ip(request), request.META.get("HTTP_USER_AGENT", "")
                 )
+                donor_snapshot = common["notes"]["donor"]
 
                 receipt = f"boh_{timezone.now().strftime('%Y%m%d%H%M%S')}"
-                common = {
-                    "donor": donor,
-                    "campaign": campaign,
-                    "amount_paise": amount_paise,
-                    "status": Donation.Status.CREATED,
-                    "is_anonymous": data.get("is_anonymous", False),
-                    "notes": {"donor": donor_snapshot},
-                    "ip_address": get_client_ip(request) or None,
-                    "user_agent": request.META.get("HTTP_USER_AGENT", "")[:500],
-                }
-
                 rz_order = create_order(
                     amount_paise=amount_paise,
                     receipt=receipt,
                 )
 
                 donation = Donation.objects.create(
-                    frequency=Donation.Frequency.ONE_TIME,
                     razorpay_order_id=rz_order["id"],
                     **common,
                 )
@@ -213,6 +208,108 @@ class CreateOrderView(generics.GenericAPIView):
                 {"success": False, "message": "We couldn't start your payment. You haven't been charged. Please try again in a moment."},
                 status=status.HTTP_502_BAD_GATEWAY,
             )
+
+
+class BankTransferEnabledMixin:
+    """The manual bank-transfer endpoints only exist while BANK_TRANSFER_ENABLED is on."""
+
+    def initial(self, request, *args, **kwargs):
+        if not getattr(settings, "BANK_TRANSFER_ENABLED", False):
+            raise Http404
+        super().initial(request, *args, **kwargs)
+
+
+class BankTransferView(BankTransferEnabledMixin, IdempotentCreateMixin, generics.GenericAPIView):
+    """
+    POST /api/v1/donations/bank-transfer/
+
+    Temporary launch flow while Razorpay is not live. Records a pending donation
+    (status=CREATED, payment_method=bank_transfer) with a reference code the donor
+    puts in the transfer remarks. The frontend then shows the bank details; an
+    admin marks it paid once the money is seen in the bank statement.
+    Same body and idempotency rules as create-order.
+    """
+
+    serializer_class = CreateOrderSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [DonationThrottle]
+    idempotency_scope = "bank-transfer"
+
+    @extend_schema(parameters=[IDEMPOTENCY_PARAM], responses={201: OpenApiTypes.OBJECT})
+    def post(self, request, *args, **kwargs):
+        return self._idempotent_post(request)
+
+    def _create(self, request):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        donation = create_bank_transfer_donation(
+            serializer.validated_data,
+            ip_address=get_client_ip(request),
+            user_agent=request.META.get("HTTP_USER_AGENT", ""),
+        )
+
+        from apps.celery_tasks.tasks import send_bank_transfer_notification
+        donation_id = str(donation.id)
+        transaction.on_commit(lambda: send_bank_transfer_notification.delay(donation_id))
+
+        return Response({
+            "success": True,
+            "type": "bank_transfer",
+            "donation_id": donation_id,
+            "reference_code": donation.reference_code,
+            "amount_paise": donation.amount_paise,
+            "currency": "INR",
+            "campaign": donation.campaign.name,
+        }, status=status.HTTP_201_CREATED)
+
+
+class BankReferenceView(BankTransferEnabledMixin, generics.GenericAPIView):
+    """
+    POST /api/v1/donations/<uuid:pk>/bank-reference/   {"utr": "412345678901"}
+
+    The donor submits the UTR / transaction ID after making the transfer. Allowed
+    only while the bank-transfer donation is still pending; it can be corrected
+    until an admin confirms it.
+    """
+
+    serializer_class = BankReferenceSerializer
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = [DonationThrottle]
+
+    @extend_schema(responses={200: OpenApiTypes.OBJECT, 400: OpenApiTypes.OBJECT, 404: OpenApiTypes.OBJECT})
+    def post(self, request, pk, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+
+        with transaction.atomic():
+            donation = Donation.objects.select_for_update().filter(pk=pk).first()
+            if donation is None or not donation.is_bank_transfer:
+                return Response(
+                    {"success": False, "message": "We couldn't find this donation."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if donation.status != Donation.Status.CREATED:
+                return Response(
+                    {"success": False, "message": "This donation has already been processed. Please contact us if something looks wrong."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            first_submit = not donation.bank_reference
+            donation.bank_reference = serializer.validated_data["utr"]
+            donation.bank_reference_submitted_at = timezone.now()
+            donation.save(update_fields=["bank_reference", "bank_reference_submitted_at", "updated_at"])
+
+        if first_submit:
+            from apps.celery_tasks.tasks import send_bank_transfer_notification
+            send_bank_transfer_notification.delay(str(donation.id), utr_submitted=True)
+
+        return Response({
+            "success": True,
+            "message": "Thank you! We'll confirm your transfer and email your 80G receipt within 1-2 working days.",
+            "donation_id": str(donation.id),
+        })
 
 
 class VerifyPaymentView(generics.GenericAPIView):
@@ -342,5 +439,8 @@ class DonationStatusView(generics.GenericAPIView):
             "campaign": donation.campaign.name,
             "donor_first_name": donor_name.split(" ")[0] if donor_name else "",
             "paid_at": donation.paid_at,
+            "payment_method": donation.payment_method or None,
+            "reference_code": donation.reference_code if donation.is_bank_transfer else None,
+            "bank_reference_submitted": bool(donation.bank_reference),
             "receipt": receipt_data,
         })

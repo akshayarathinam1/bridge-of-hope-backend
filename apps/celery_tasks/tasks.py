@@ -99,7 +99,7 @@ def send_admin_notification(donation_id: str):
         f"Donor:     {donation.donor.full_name} ({donation.donor.email})\n"
         f"Campaign:  {donation.campaign.name}\n"
         f"Amount:    ₹{donation.amount_inr:,.0f} ({donation.get_frequency_display()})\n"
-        f"Payment ID: {donation.razorpay_payment_id}\n"
+        f"Payment ID: {donation.payment_reference}\n"
         f"Receipt:   {getattr(donation, 'receipt', None) and donation.receipt.receipt_number}\n"
         f"Time:      {donation.paid_at}\n\n"
         f"Open in dashboard: {settings.ADMIN_URL}/donations?open={donation.id}"
@@ -112,6 +112,45 @@ def send_admin_notification(donation_id: str):
         to=[settings.ADMIN_EMAIL],
     )
     email.send(fail_silently=True)
+
+
+@shared_task(name="send_bank_transfer_notification")
+def send_bank_transfer_notification(donation_id: str, utr_submitted: bool = False):
+    """
+    Tell the admin team about a pending bank-transfer donation (new pledge, or the
+    donor has just submitted their UTR) so they can match it in the bank statement.
+    """
+    from apps.donations.models import Donation
+
+    try:
+        donation = Donation.objects.select_related("donor", "campaign").get(id=donation_id)
+    except Donation.DoesNotExist:
+        return
+
+    snapshot = donation.notes.get("donor", {})
+    name = snapshot.get("full_name") or donation.donor.full_name
+    email_addr = snapshot.get("email") or donation.donor.email
+    phone = snapshot.get("phone") or donation.donor.phone
+    what = "UTR submitted" if utr_submitted else "New bank-transfer pledge"
+
+    subject = f"{what}: ₹{donation.amount_inr:,.0f} — {name} [{donation.reference_code}]"
+    body = (
+        f"{what}. Please check the bank statement and confirm it in the dashboard.\n\n"
+        f"Donor:      {name} ({email_addr}{', ' + phone if phone else ''})\n"
+        f"Campaign:   {donation.campaign.name}\n"
+        f"Amount:     ₹{donation.amount_inr:,.0f}\n"
+        f"Reference:  {donation.reference_code}  (donor was asked to put this in the transfer remarks)\n"
+        f"UTR:        {donation.bank_reference or 'not submitted yet'}\n"
+        f"Created:    {donation.created_at}\n\n"
+        f"Open in dashboard: {settings.ADMIN_URL}/donations?open={donation.id}"
+    )
+
+    EmailMessage(
+        subject=subject,
+        body=body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[settings.ADMIN_EMAIL],
+    ).send(fail_silently=True)
 
 
 def _send_receipt_email(donation, receipt) -> None:
@@ -133,7 +172,7 @@ Your 80G tax receipt
   Campaign   : {donation.campaign.name}
   Amount     : ₹{amount_inr:,.0f} ({context["amount_words"]})
   Date       : {donation.paid_at.strftime('%d %B %Y')}
-  Payment ID : {donation.razorpay_payment_id}
+  Payment ID : {donation.payment_reference}
 
 This donation qualifies for a 50% deduction under Section 80G of the Income Tax Act, 1961.
 Please keep this email for your income tax records.

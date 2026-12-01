@@ -11,10 +11,11 @@ class DonationAdmin(admin.ModelAdmin):
         "short_id", "donor_name", "campaign", "amount_inr_display",
         "frequency", "colored_status", "created_at"
     ]
-    list_filter = ["status", "frequency", "campaign", "created_at"]
+    list_filter = ["status", "payment_method", "frequency", "campaign", "created_at"]
     search_fields = [
         "donor__full_name", "donor__email",
-        "razorpay_order_id", "razorpay_payment_id"
+        "razorpay_order_id", "razorpay_payment_id",
+        "reference_code", "bank_reference",
     ]
     readonly_fields = [
         "id", "razorpay_order_id", "razorpay_payment_id",
@@ -33,6 +34,9 @@ class DonationAdmin(admin.ModelAdmin):
                 "razorpay_order_id", "razorpay_payment_id",
                 "razorpay_subscription_id", "razorpay_signature"
             )
+        }),
+        ("Bank transfer", {
+            "fields": ("payment_method", "reference_code", "bank_reference", "bank_reference_submitted_at")
         }),
         ("Refund", {
             "fields": ("refunded_paise",)

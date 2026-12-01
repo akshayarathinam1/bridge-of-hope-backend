@@ -354,7 +354,10 @@ def search_donations(qs, term: str):
     if not term:
         return qs
     visible = Q(is_anonymous=False) & (Q(donor__full_name__icontains=term) | Q(donor__email__icontains=term))
-    by_id = Q(razorpay_order_id__icontains=term) | Q(razorpay_payment_id__icontains=term)
+    by_id = (
+        Q(razorpay_order_id__icontains=term) | Q(razorpay_payment_id__icontains=term)
+        | Q(reference_code__icontains=term) | Q(bank_reference__icontains=term)
+    )
     if len(term) >= 8 and all(c in "0123456789abcdef-" for c in term.lower()):
         by_id |= Q(id__istartswith=term)  # Django's UUID lookups ignore dashes on every database
     return qs.filter(visible | by_id)
@@ -365,7 +368,7 @@ class AdminDonationListView(generics.ListAPIView):
     serializer_class = s.AdminDonationListSerializer
     permission_classes = [HasCapability("donations.view")]
     filter_backends = [DjangoFilterBackend, OrderingFilter]  # search is done by search_donations
-    filterset_fields = ["status", "campaign__slug"]
+    filterset_fields = ["status", "campaign__slug", "payment_method"]
     ordering_fields = ["created_at", "paid_at", "amount_paise"]
     ordering = ["-created_at"]
 
@@ -386,6 +389,57 @@ class AdminDonationDetailView(generics.RetrieveAPIView):
     queryset = Donation.objects.select_related("donor", "campaign", "receipt")
 
 
+class AdminDonationMarkPaidView(APIView):
+    """
+    POST /api/v1/admin/donations/<uuid>/mark-paid/   {"bank_reference": "<optional UTR>"}
+
+    Confirms a manual bank transfer was received: marks the donation PAID, adds it to the
+    campaign total and emails the 80G receipt. Only for pending bank-transfer donations.
+    """
+    permission_classes = [HasCapability("donations.manage")]
+
+    @extend_schema(request=s.AdminMarkPaidSerializer, responses={200: s.AdminDonationDetailSerializer, 400: OpenApiTypes.OBJECT})
+    def post(self, request, pk, *args, **kwargs):
+        from apps.donations.services import DonationStateError, mark_bank_transfer_paid
+
+        serializer = s.AdminMarkPaidSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not Donation.objects.filter(pk=pk).exists():
+            return Response({"success": False, "message": "Donation not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            mark_bank_transfer_paid(pk, serializer.validated_data.get("bank_reference", ""))
+        except DonationStateError as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        logger.info("Donation %s marked paid by %s", pk, request.user)
+        donation = Donation.objects.select_related("donor", "campaign", "receipt").get(pk=pk)
+        return Response(s.AdminDonationDetailSerializer(donation).data)
+
+
+class AdminDonationMarkFailedView(APIView):
+    """
+    POST /api/v1/admin/donations/<uuid>/mark-failed/   {"reason": "No transfer received"}
+
+    For a bank-transfer pledge whose money never arrived. Only for pending bank-transfer donations.
+    """
+    permission_classes = [HasCapability("donations.manage")]
+
+    @extend_schema(request=s.AdminMarkFailedSerializer, responses={200: s.AdminDonationDetailSerializer, 400: OpenApiTypes.OBJECT})
+    def post(self, request, pk, *args, **kwargs):
+        from apps.donations.services import DonationStateError, mark_bank_transfer_failed
+
+        serializer = s.AdminMarkFailedSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if not Donation.objects.filter(pk=pk).exists():
+            return Response({"success": False, "message": "Donation not found."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            mark_bank_transfer_failed(pk, serializer.validated_data["reason"])
+        except DonationStateError as exc:
+            return Response({"success": False, "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        logger.info("Donation %s marked failed by %s", pk, request.user)
+        donation = Donation.objects.select_related("donor", "campaign", "receipt").get(pk=pk)
+        return Response(s.AdminDonationDetailSerializer(donation).data)
+
+
 class AdminDonationExportView(APIView):
     """GET /api/v1/admin/donations/export/ — CSV, same filters as the list. SuperAdmin only."""
     permission_classes = [HasCapability("donations.export")]
@@ -400,7 +454,7 @@ class AdminDonationExportView(APIView):
     )
     def get(self, request, *args, **kwargs):
         qs = Donation.objects.select_related("donor", "campaign", "receipt").order_by("-created_at")
-        for param, field in [("status", "status"), ("campaign__slug", "campaign__slug")]:
+        for param, field in [("status", "status"), ("campaign__slug", "campaign__slug"), ("payment_method", "payment_method")]:
             if request.query_params.get(param):
                 qs = qs.filter(**{field: request.query_params[param]})
         qs = filter_by_date(qs, request)
@@ -411,7 +465,9 @@ class AdminDonationExportView(APIView):
                 yield [
                     d.id, d.donor.full_name, d.donor.email, d.donor.phone, d.donor.pan_number,
                     d.campaign.name, d.amount_inr, d.refunded_inr,
-                    d.get_status_display(), d.razorpay_order_id or "", d.razorpay_payment_id or "",
+                    d.get_status_display(), d.payment_method or "",
+                    d.razorpay_order_id or "", d.razorpay_payment_id or "",
+                    d.reference_code or "", d.bank_reference or "",
                     receipt.receipt_number if receipt else "",
                     d.created_at.strftime("%Y-%m-%d %H:%M:%S") if d.created_at else "",
                     d.paid_at.strftime("%Y-%m-%d %H:%M:%S") if d.paid_at else "",
@@ -419,8 +475,9 @@ class AdminDonationExportView(APIView):
 
         return csv_response("donations_export", [
             "Donation ID", "Donor Name", "Donor Email", "Donor Phone", "PAN Number",
-            "Campaign", "Amount (INR)", "Refunded (INR)", "Status",
-            "Razorpay Order ID", "Razorpay Payment ID", "Receipt Number", "Date Created", "Date Paid",
+            "Campaign", "Amount (INR)", "Refunded (INR)", "Status", "Payment Method",
+            "Razorpay Order ID", "Razorpay Payment ID", "Bank Reference Code", "Bank UTR",
+            "Receipt Number", "Date Created", "Date Paid",
         ], rows())
 
 

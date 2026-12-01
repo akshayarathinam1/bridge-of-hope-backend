@@ -59,6 +59,7 @@ class AdminDonationListSerializer(serializers.ModelSerializer):
             "id", "donor_name", "donor_email", "is_anonymous", "campaign_name", "campaign_slug",
             "amount_inr", "refunded_inr", "status",
             "transaction_id", "receipt_number", "created_at", "paid_at",
+            "payment_method", "reference_code", "bank_reference",
         ]
 
     def get_donor_name(self, obj) -> str:
@@ -123,7 +124,24 @@ class AdminDonationDetailSerializer(AdminDonationListSerializer):
             "method": obj.payment_method or None,
             "status": TRANSACTION_STATUS[obj.status],
             "paid_at": obj.paid_at,
+            "reference_code": obj.reference_code or "",
+            "bank_reference": obj.bank_reference or "",
+            "bank_reference_submitted_at": obj.bank_reference_submitted_at,
+            "failure_reason": obj.failure_reason or "",
         }
+
+
+class AdminMarkPaidSerializer(serializers.Serializer):
+    """Optional UTR the admin matched in the bank statement (overrides what the donor typed)."""
+    bank_reference = serializers.CharField(max_length=64, required=False, allow_blank=True)
+
+    def validate_bank_reference(self, value: str) -> str:
+        import re
+        return re.sub(r"[\s-]", "", value or "").upper()
+
+
+class AdminMarkFailedSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=500)
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +187,7 @@ class AdminReceiptSerializer(AdminReceiptSummarySerializer):
     donor_name = serializers.CharField(source="donation.donor.full_name", read_only=True)
     amount_inr = serializers.FloatField(source="donation.amount_inr", read_only=True)
     campaign_name = serializers.CharField(source="donation.campaign.name", read_only=True)
-    payment_id = serializers.CharField(source="donation.razorpay_payment_id", read_only=True)
+    payment_id = serializers.CharField(source="donation.payment_reference", read_only=True)
 
     class Meta(AdminReceiptSummarySerializer.Meta):
         fields = AdminReceiptSummarySerializer.Meta.fields + [

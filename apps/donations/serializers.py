@@ -52,6 +52,20 @@ class CreateOrderSerializer(serializers.Serializer):
         return value
 
 
+class BankReferenceSerializer(serializers.Serializer):
+    """Input for POST /api/v1/donations/<id>/bank-reference/ — the UTR of the transfer."""
+    utr = serializers.CharField(max_length=64)
+
+    def validate_utr(self, value: str) -> str:
+        import re
+        value = re.sub(r"[\s-]", "", value).upper()
+        if not re.fullmatch(r"[A-Z0-9]{6,64}", value):
+            raise serializers.ValidationError(
+                "Please enter the UTR / transaction ID from your bank or UPI app (letters and numbers only)."
+            )
+        return value
+
+
 class VerifyPaymentSerializer(serializers.Serializer):
     """
     Input for POST /api/v1/donations/verify/
