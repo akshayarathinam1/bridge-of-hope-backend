@@ -1,0 +1,68 @@
+# Render Blueprint: Dashboard → New → Blueprint → pick this repo.
+# Values marked `sync: false` are asked for once when the Blueprint is created.
+services:
+  - type: web
+    name: bridge-of-hope-api
+    runtime: python
+    plan: free
+    region: singapore          # closest Render region to India
+    branch: main
+    buildCommand: bash build.sh
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 60
+    healthCheckPath: /health/   # new deploys only go live once this returns 200 (it queries the DB)
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.production
+      - key: DEBUG
+        value: "False"
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: ALLOWED_HOSTS
+        sync: false            # e.g. api.bhfoundations.com (the .onrender.com host is added automatically)
+      - key: NUM_PROXIES
+        value: "1"
+      # Database (Supabase session pooler, port 5432)
+      - key: DATABASE_URL
+        sync: false
+      # File storage (Cloudflare R2 / S3) — required in production
+      - key: AWS_ACCESS_KEY_ID
+        sync: false
+      - key: AWS_SECRET_ACCESS_KEY
+        sync: false
+      - key: AWS_STORAGE_BUCKET_NAME
+        sync: false
+      - key: AWS_S3_ENDPOINT_URL
+        sync: false
+      - key: AWS_S3_REGION_NAME
+        value: auto
+      # Email
+      - key: RESEND_API_KEY
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        value: Bridge of Hope <info@bhfoundations.com>
+      - key: ADMIN_EMAIL
+        sync: false
+      # Frontends (CORS + email links)
+      - key: FRONTEND_URL
+        sync: false
+      - key: PRODUCTION_FRONTEND_URL
+        sync: false
+      - key: ADMIN_URL
+        sync: false
+      # Payments
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      # Public site refresh
+      - key: PUBLIC_SITE_REVALIDATE_URL
+        sync: false
+      - key: REVALIDATE_SECRET
+        sync: false
+      # Monitoring (optional)
+      - key: SENTRY_DSN
+        sync: false

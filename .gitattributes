@@ -1,0 +1,2 @@
+# Shell scripts run on Render (Linux) and break with Windows line endings
+*.sh text eol=lf

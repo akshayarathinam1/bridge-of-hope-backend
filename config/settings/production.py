@@ -15,6 +15,17 @@ API_DOCS_ENABLED = config("API_DOCS_ENABLED", default=False, cast=bool)
 # Development settings open CORS to every site; make sure nothing carries that over.
 CORS_ALLOW_ALL_ORIGINS = False
 
+# Render sets RENDER_EXTERNAL_HOSTNAME (e.g. bridge-of-hope-api.onrender.com); allow it automatically.
+RENDER_EXTERNAL_HOSTNAME = config("RENDER_EXTERNAL_HOSTNAME", default="")
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:  # noqa: F405
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)  # noqa: F405
+
+# Form POSTs (e.g. the Django admin login) are accepted from the Render host and any custom domain.
+CSRF_TRUSTED_ORIGINS = [
+    f"https://{host}" for host in ALLOWED_HOSTS  # noqa: F405
+    if host and host not in ("localhost", "127.0.0.1")
+]
+
 # Refuse to start with a missing, placeholder or short secret key, or a wildcard host.
 if len(SECRET_KEY) < 32 or SECRET_KEY.startswith(("your-", "django-insecure", "change")):  # noqa: F405
     raise RuntimeError("DJANGO_SECRET_KEY is missing or too weak for production (use 50 random characters).")
@@ -25,6 +36,8 @@ if "*" in ALLOWED_HOSTS:  # noqa: F405
 # Security Headers
 # ---------------------------------------------------------------------------
 SECURE_SSL_REDIRECT = True
+# Render's health checker calls the app over plain HTTP; let /health/ answer instead of redirecting.
+SECURE_REDIRECT_EXEMPT = [r"^health/$"]
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
 SECURE_HSTS_PRELOAD = True

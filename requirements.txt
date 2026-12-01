@@ -12,6 +12,8 @@ django-cors-headers==4.6.0
 
 # Database (psycopg3 — Django 5.1+ supports it natively)
 psycopg[binary]>=3.1
+# psycopg2 fallback driver. Django picks psycopg3 first when both are installed.
+psycopg2-binary>=2.9.10
 
 # Environment & Config
 python-decouple==3.8

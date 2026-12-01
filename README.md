@@ -238,13 +238,13 @@ Donors download receipts with the secret link from `GET /api/v1/donations/<donat
 
 ## Deployment (Render.com)
 
+Step-by-step guide: [docs/DEPLOY_RENDER.md](docs/DEPLOY_RENDER.md).
+
 1. Push to GitHub
-2. Connect repo to Render
-3. Create **Web Service** → `pip install -r requirements.txt && python manage.py migrate`
-4. Create **Background Worker** → `celery -A config.celery worker --loglevel=info`
-5. Add a **Redis** instance on Render; the database is on Supabase (below)
-6. Set environment variables from `.env.example` on both the web service and the worker
-7. Set `DJANGO_SETTINGS_MODULE=config.settings.production`
+2. On Render: **New → Blueprint** → pick this repo (uses `render.yaml`)
+3. Fill in the environment variables it asks for (database, R2, Resend, Razorpay, frontend URLs)
+4. Each deploy runs `build.sh`: install packages, `collectstatic`, `migrate`, `createcachetable`
+5. Optional on a paid plan: a Redis instance plus a Background Worker for Celery
 
 ### Database (Supabase)
 
