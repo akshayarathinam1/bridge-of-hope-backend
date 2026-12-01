@@ -160,7 +160,7 @@ class ProfileUpdateTests(TestCase):
         self.other = User.objects.create_user("other", "Other@example.com", is_staff=True)
         self.client = APIClient()
         self.client.force_authenticate(self.user)
-        self.url = reverse("user_profile")
+        self.url = reverse("accounts:user_profile")
 
     def test_updates_name_and_email_and_returns_full_profile(self):
         response = self.client.patch(self.url, {"first_name": "Akshaya", "last_name": "R", "email": "new@example.com"},
