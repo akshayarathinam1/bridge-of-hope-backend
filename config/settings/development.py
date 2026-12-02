@@ -30,7 +30,8 @@ CACHES = {
     }
 }
 
-# Relaxed CORS for local development
+# Relaxed CORS and ALLOWED_HOSTS for local development (including mobile/LAN testing)
+ALLOWED_HOSTS = ["*"]
 CORS_ALLOW_ALL_ORIGINS = True
 
 # Use local file storage instead of S3 in dev (Django 4.2+ STORAGES API)
