@@ -12,3 +12,4 @@ python manage.py collectstatic --noinput
 # Render's free plan has no pre-deploy step, so the database is updated here
 python manage.py migrate --noinput
 python manage.py createcachetable
+python manage.py seed_campaigns
