@@ -207,7 +207,12 @@ PUBLIC_SITE_REVALIDATE_URL = "" if "test" in sys.argv else config("PUBLIC_SITE_R
 REVALIDATE_SECRET = config("REVALIDATE_SECRET", default="")
 
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
-    [FRONTEND_URL, PRODUCTION_FRONTEND_URL, ADMIN_URL]
+    [
+        FRONTEND_URL,
+        PRODUCTION_FRONTEND_URL,
+        ADMIN_URL,
+        "https://bridge-of-hope-m7p6.onrender.com",
+    ]
     + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())
 ))
 CORS_ALLOWED_ORIGIN_REGEXES = [
