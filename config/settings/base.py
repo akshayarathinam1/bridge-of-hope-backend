@@ -210,6 +210,9 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
     [FRONTEND_URL, PRODUCTION_FRONTEND_URL, ADMIN_URL]
     + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())
 ))
+CORS_ALLOWED_ORIGIN_REGEXES = [
+    r"^https://.*\.onrender\.com$",
+]
 CORS_ALLOW_CREDENTIALS = True
 # The public site sends an Idempotency-Key header with create-order.
 from corsheaders.defaults import default_headers  # noqa: E402
