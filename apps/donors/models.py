@@ -32,12 +32,12 @@ class Donor(models.Model):
 
     # Preferences
     wants_updates = models.BooleanField(
-        default=True,
+        default=False,
         help_text="Donor consented to receiving impact updates"
     )
     consent_given_at = models.DateTimeField(
         null=True, blank=True,
-        help_text="Timestamp when donor gave consent (DPDP Act)"
+        help_text="When the donor agreed to updates; empty if they did not (DPDP Act)"
     )
 
     # Metadata

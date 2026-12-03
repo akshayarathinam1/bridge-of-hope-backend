@@ -35,6 +35,7 @@ def get_or_create_donor(data: dict) -> Donor:
     email, so a public endpoint must not change another person's stored name,
     PAN or address.
     """
+    wants_updates = data.get("wants_updates", False)
     donor, _ = Donor.objects.get_or_create(
         email=data["email"],
         defaults={
@@ -46,8 +47,9 @@ def get_or_create_donor(data: dict) -> Donor:
             "state": data.get("state", ""),
             "pincode": data.get("pincode", ""),
             "pan_number": data.get("pan_number", ""),
-            "wants_updates": data.get("wants_updates", True),
-            "consent_given_at": timezone.now(),
+            "wants_updates": wants_updates,
+            # Only when the donor ticked the updates box; never assumed.
+            "consent_given_at": timezone.now() if wants_updates else None,
         },
     )
     return donor
@@ -62,7 +64,8 @@ def pending_donation_fields(data: dict, donor: Donor, ip_address: str | None, us
         "status": Donation.Status.CREATED,
         "frequency": Donation.Frequency.ONE_TIME,
         "is_anonymous": data.get("is_anonymous", False),
-        "notes": {"donor": build_donor_snapshot(data)},
+        # The updates choice is kept per donation too, because an existing donor is never changed here.
+        "notes": {"donor": build_donor_snapshot(data), "wants_updates": data.get("wants_updates", False)},
         "ip_address": ip_address or None,
         "user_agent": (user_agent or "")[:500],
     }

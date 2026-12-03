@@ -1,8 +1,11 @@
 """Tests for the temporary manual bank-transfer donation flow."""
 
+from io import StringIO
+
 from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
+from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -73,6 +76,17 @@ class BankTransferFlowTests(TestCase):
         # Admin team is told about the new pledge
         self.assertEqual(len(mail.outbox), 1)
         self.assertIn(donation.reference_code, mail.outbox[0].subject)
+
+    def test_seeded_blind_campaigns_accept_donations(self):
+        call_command("seed_campaigns", stdout=StringIO())
+        call_command("seed_campaigns", stdout=StringIO())  # runs on every deploy
+        for slug in ("blind-children", "blind-new-dresses", "blind-braille-kits", "blind-white-canes",
+                     "blind-eye-check-ups"):
+            with self.subTest(slug=slug):
+                self.body["campaign_slug"] = slug
+                response = self._create()
+                self.assertEqual(response.status_code, 201, response.data)
+                self.assertTrue(Donation.objects.filter(campaign__slug=slug).exists())
 
     def test_create_is_idempotent(self):
         first = self._create(key="bank-form-123")

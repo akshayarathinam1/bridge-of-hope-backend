@@ -211,6 +211,7 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
         FRONTEND_URL,
         PRODUCTION_FRONTEND_URL,
         ADMIN_URL,
+        "https://bhfoundations.com",
         "https://bridge-of-hope-m7p6.onrender.com",
     ]
     + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())
