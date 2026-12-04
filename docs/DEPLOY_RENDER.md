@@ -72,7 +72,7 @@ Have these ready:
 | `RESEND_API_KEY` | From Resend |
 | `DEFAULT_FROM_EMAIL`, `ADMIN_EMAIL` | Sender and admin addresses |
 | `FRONTEND_URL`, `PRODUCTION_FRONTEND_URL` | Public site URL, e.g. `https://bh-foundations.vercel.app` |
-| `ADMIN_URL` | Admin dashboard URL |
+| `ADMIN_URL` | Admin dashboard URL, `https://admin.bhfoundations.com` (sign-in links in emails point here) |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | From Razorpay |
 | `PUBLIC_SITE_REVALIDATE_URL`, `REVALIDATE_SECRET` | `https://<public-site>/api/revalidate` and the same secret as the public site |
 | `SENTRY_DSN` | Optional |

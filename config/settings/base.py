@@ -212,6 +212,7 @@ CORS_ALLOWED_ORIGINS = list(dict.fromkeys(
         PRODUCTION_FRONTEND_URL,
         ADMIN_URL,
         "https://bhfoundations.com",
+        "https://admin.bhfoundations.com",  # admin dashboard's own address
         "https://bridge-of-hope-m7p6.onrender.com",
     ]
     + config("EXTRA_CORS_ORIGINS", default="", cast=Csv())

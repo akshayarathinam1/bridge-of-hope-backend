@@ -50,7 +50,7 @@ services:
       - key: PRODUCTION_FRONTEND_URL
         sync: false
       - key: ADMIN_URL
-        sync: false
+        sync: false            # https://admin.bhfoundations.com
       # Payments
       - key: RAZORPAY_KEY_ID
         sync: false
