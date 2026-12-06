@@ -59,12 +59,31 @@ def create_order(
     }
     if notes:
         payload["notes"] = notes
-    response = requests.post(
-        f"{RAZORPAY_BASE_URL}/orders",
-        json=payload,
-        auth=_api_auth(),
-        timeout=10,
-    )
+    auth = _api_auth()
+
+    # One retry on a dropped connection or timeout: a donor's click shouldn't fail on
+    # a brief network blip. Razorpay's own errors (4xx/5xx) are not retried here.
+    for attempt in (1, 2):
+        try:
+            response = requests.post(
+                f"{RAZORPAY_BASE_URL}/orders",
+                json=payload,
+                auth=auth,
+                timeout=10,
+            )
+            break
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            logger.warning("Razorpay order attempt %s could not reach Razorpay: %s", attempt, exc)
+            if attempt == 2:
+                raise
+
+    if not response.ok:
+        # Razorpay explains the problem in error.description; log it (never the keys).
+        try:
+            detail = response.json().get("error", {}).get("description", "")
+        except ValueError:
+            detail = response.text[:200]
+        logger.error("Razorpay refused the order (HTTP %s): %s", response.status_code, detail)
     response.raise_for_status()
     return response.json()
 

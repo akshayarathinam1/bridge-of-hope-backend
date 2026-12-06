@@ -35,6 +35,7 @@ from .serializers import (
     VerifyPaymentSerializer,
 )
 from .razorpay_client import (
+    RazorpayNotConfigured,
     create_order,
     verify_payment_signature,
 )
@@ -212,11 +213,15 @@ class CreateOrderView(IdempotentCreateMixin, generics.GenericAPIView):
                 }, status=status.HTTP_201_CREATED)
 
         except Exception as exc:
-            logger.exception("Failed to create Razorpay order: %s", exc)
-            return Response(
-                {"success": False, "message": "We couldn't start your payment. You haven't been charged. Please try again in a moment."},
-                status=status.HTTP_502_BAD_GATEWAY,
-            )
+            if isinstance(exc, RazorpayNotConfigured):
+                logger.error("Cannot take payments: RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET are not set")
+            else:
+                logger.exception("Failed to create Razorpay order: %s", exc)
+            body = {"success": False, "message": "We couldn't start your payment. You haven't been charged. Please try again in a moment."}
+            if settings.DEBUG:
+                # Local development only: say what went wrong so it shows in the browser's network tab.
+                body["debug"] = f"{type(exc).__name__}: {exc}"[:300]
+            return Response(body, status=status.HTTP_502_BAD_GATEWAY)
 
 
 class BankTransferEnabledMixin:

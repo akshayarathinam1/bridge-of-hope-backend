@@ -222,6 +222,25 @@ class DonateFlowTests(TestCase):
         self.assertNotIn("signature", response.data["message"].lower())
         self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
 
+    def test_order_creation_retries_once_after_a_network_blip(self):
+        """A single dropped connection to Razorpay must not fail the donor's click."""
+        import requests
+        from apps.donations import razorpay_client
+
+        ok = mock.Mock(ok=True, status_code=200)
+        ok.json.return_value = {"id": "order_retry", "amount": 1000, "currency": "INR"}
+        with mock.patch.object(razorpay_client.requests, "post",
+                               side_effect=[requests.ConnectionError("reset"), ok]) as post:
+            order = razorpay_client.create_order(amount_paise=1000, receipt="r1")
+        self.assertEqual(order["id"], "order_retry")
+        self.assertEqual(post.call_count, 2)
+
+        with mock.patch.object(razorpay_client.requests, "post",
+                               side_effect=requests.Timeout("slow")) as post:
+            with self.assertRaises(requests.Timeout):
+                razorpay_client.create_order(amount_paise=1000, receipt="r2")
+        self.assertEqual(post.call_count, 2)
+
     # ── webhook ─────────────────────────────────────────────────────────
 
     def test_blank_secrets_reject_everything(self):

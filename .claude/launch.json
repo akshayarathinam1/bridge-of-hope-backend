@@ -13,6 +13,13 @@
       "runtimeArgs": ["--prefix", "D:/Github/bridge-of-hope_frontend", "run", "dev", "--", "-p", "3000"],
       "port": 3000,
       "env": { "NEXT_PUBLIC_API_URL": "https://bridge-of-hope-api.onrender.com/api/v1" }
+    },
+    {
+      "name": "frontend-razorpay-local",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "D:/Github/bridge-of-hope_frontend", "run", "start", "--", "-p", "3001"],
+      "port": 3001,
+      "env": { "NEXT_PUBLIC_API_URL": "http://localhost:8000/api/v1" }
     }
   ]
 }
