@@ -13,3 +13,6 @@ python manage.py collectstatic --noinput
 python manage.py migrate --noinput
 python manage.py createcachetable
 python manage.py seed_campaigns
+
+# Free plan has no Shell tab: create the dashboard owner from ADMIN_BOOTSTRAP_EMAIL (no-op if unset)
+python manage.py ensure_dashboard_admin
