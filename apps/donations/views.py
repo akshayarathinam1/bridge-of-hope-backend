@@ -12,6 +12,7 @@ import hashlib
 import json
 import logging
 import re
+import uuid
 
 from django.conf import settings
 from django.core.cache import cache
@@ -167,7 +168,20 @@ class CreateOrderView(IdempotentCreateMixin, generics.GenericAPIView):
         campaign = data["campaign_slug"]  # Already resolved to Campaign object
         amount_paise = data["amount"] * 100  # Convert INR → paise
 
+        # The donation id is picked now so the Razorpay order can carry it; every
+        # payment in the Razorpay dashboard then traces back to its donation.
+        donation_id = uuid.uuid4()
+
         try:
+            # Called before the transaction so no database transaction is held
+            # open while we wait on Razorpay. An order left unused if the insert
+            # below fails is harmless: nobody can pay it without our checkout.
+            rz_order = create_order(
+                amount_paise=amount_paise,
+                receipt=f"boh_{donation_id.hex[:20]}",
+                notes={"donation_id": str(donation_id), "campaign": campaign.slug},
+            )
+
             with transaction.atomic():
                 donor = get_or_create_donor(data)
                 common = pending_donation_fields(
@@ -175,13 +189,8 @@ class CreateOrderView(IdempotentCreateMixin, generics.GenericAPIView):
                 )
                 donor_snapshot = common["notes"]["donor"]
 
-                receipt = f"boh_{timezone.now().strftime('%Y%m%d%H%M%S')}"
-                rz_order = create_order(
-                    amount_paise=amount_paise,
-                    receipt=receipt,
-                )
-
                 donation = Donation.objects.create(
+                    id=donation_id,
                     razorpay_order_id=rz_order["id"],
                     **common,
                 )

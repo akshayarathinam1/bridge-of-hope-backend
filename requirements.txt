@@ -2,7 +2,8 @@
 # Bridge of Hope Foundation — Backend Dependencies
 # =============================================================================
 
-# setuptools — required by razorpay (pkg_resources); not bundled in Python 3.14+ venvs
+# setuptools — kept for any package that still imports pkg_resources; not bundled in Python 3.14+ venvs.
+# (Razorpay itself needs no SDK: apps/donations/razorpay_client.py calls its REST API with requests.)
 setuptools>=70.0.0
 
 # Core Framework

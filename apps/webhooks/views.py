@@ -167,6 +167,18 @@ class RazorpayWebhookView(APIView):
             donation.save(update_fields=[
                 "status", "razorpay_payment_id", "payment_method", "failure_reason", "paid_at", "updated_at",
             ])
+        elif donation.status == Donation.Status.PAID:
+            # verify/ usually marks the donation paid first, and it doesn't know
+            # the method (UPI, card, ...); fill in what only the webhook has.
+            updated = []
+            if not donation.payment_method and payment.get("method"):
+                donation.payment_method = payment["method"]
+                updated.append("payment_method")
+            if not donation.razorpay_payment_id:
+                donation.razorpay_payment_id = razorpay_payment_id
+                updated.append("razorpay_payment_id")
+            if updated:
+                donation.save(update_fields=[*updated, "updated_at"])
 
         if donation.status == Donation.Status.PAID:
             add_to_campaign_total(donation)

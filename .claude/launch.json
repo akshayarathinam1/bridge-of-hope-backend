@@ -6,6 +6,13 @@
       "runtimeExecutable": "venv\\Scripts\\python.exe",
       "runtimeArgs": ["manage.py", "runserver", "8000"],
       "port": 8000
+    },
+    {
+      "name": "frontend-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "D:/Github/bridge-of-hope_frontend", "run", "dev", "--", "-p", "3000"],
+      "port": 3000,
+      "env": { "NEXT_PUBLIC_API_URL": "https://bridge-of-hope-api.onrender.com/api/v1" }
     }
   ]
 }

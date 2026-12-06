@@ -32,6 +32,27 @@ if len(SECRET_KEY) < 32 or SECRET_KEY.startswith(("your-", "django-insecure", "c
 if "*" in ALLOWED_HOSTS:  # noqa: F405
     raise RuntimeError("ALLOWED_HOSTS must list the real host names in production, not '*'.")
 
+# Razorpay: all three values or none (none = online payments off, bank transfer only).
+# A half-set or placeholder config would let the site take payments it can't verify,
+# so refuse to start; Render then keeps the previous deploy running.
+_razorpay = {
+    "RAZORPAY_KEY_ID": RAZORPAY_KEY_ID,  # noqa: F405
+    "RAZORPAY_KEY_SECRET": RAZORPAY_KEY_SECRET,  # noqa: F405
+    "RAZORPAY_WEBHOOK_SECRET": RAZORPAY_WEBHOOK_SECRET,  # noqa: F405
+}
+if any(_razorpay.values()):
+    _bad = [
+        name for name, value in _razorpay.items()
+        if not value or value.startswith(("your_", "your-", "rzp_test_xxxx")) or len(value) < 12
+    ]
+    if _bad:
+        raise RuntimeError(f"Razorpay is only partly configured; missing or placeholder: {', '.join(_bad)}.")
+    if not RAZORPAY_KEY_ID.startswith(("rzp_live_", "rzp_test_")):  # noqa: F405
+        raise RuntimeError("RAZORPAY_KEY_ID should start with rzp_live_ (or rzp_test_ for a staging setup).")
+    if RAZORPAY_KEY_SECRET == RAZORPAY_WEBHOOK_SECRET:  # noqa: F405
+        raise RuntimeError("RAZORPAY_WEBHOOK_SECRET must be its own secret, not the API key secret.")
+del _razorpay
+
 # ---------------------------------------------------------------------------
 # Security Headers
 # ---------------------------------------------------------------------------

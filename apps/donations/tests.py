@@ -58,7 +58,7 @@ class DonateFlowTests(TestCase):
         self.create_order = patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _fake_order(self, amount_paise, receipt=""):
+    def _fake_order(self, amount_paise, receipt="", notes=None):
         self.order_counter += 1
         return {"id": f"order_{self.order_counter}", "amount": amount_paise}
 
@@ -76,9 +76,11 @@ class DonateFlowTests(TestCase):
             HTTP_X_RAZORPAY_SIGNATURE=hmac.new(WEBHOOK_SECRET.encode(), body, hashlib.sha256).hexdigest(),
         )
 
-    def _captured(self, event_id, order_id, amount=50000, payment_id="pay_1"):
+    def _captured(self, event_id, order_id, amount=50000, payment_id="pay_1", method="upi"):
         return self._webhook(event_id, "payment.captured", {
-            "payment": {"entity": {"id": payment_id, "order_id": order_id, "amount": amount, "currency": "INR"}},
+            "payment": {"entity": {
+                "id": payment_id, "order_id": order_id, "amount": amount, "currency": "INR", "method": method,
+            }},
         })
 
     # ── create-order ────────────────────────────────────────────────────
@@ -107,6 +109,15 @@ class DonateFlowTests(TestCase):
         donation = Donation.objects.get()
         self.assertEqual(donation.amount_paise, 50000)
         self.assertEqual(donation.notes["donor"]["pan_number"], "ABCDE1234F")
+
+    def test_razorpay_order_carries_donation_id(self):
+        response = self._create()
+        donation = Donation.objects.get()
+        self.assertEqual(response.data["donation_id"], str(donation.id))
+        kwargs = self.create_order.call_args.kwargs
+        self.assertEqual(kwargs["receipt"], f"boh_{donation.id.hex[:20]}")
+        self.assertLessEqual(len(kwargs["receipt"]), 40)
+        self.assertEqual(kwargs["notes"], {"donation_id": str(donation.id), "campaign": "education"})
 
     def test_same_idempotency_key_returns_same_order(self):
         first = self._create(key="form-submit-123")
@@ -179,6 +190,29 @@ class DonateFlowTests(TestCase):
         self.assertNotIn("ABCDE1234F", html)        # donor PAN
         self.assertNotIn("asha@example.com", html)  # donor contact details
 
+    def test_webhook_after_verify_records_method_and_counts_once(self):
+        order_id = self._create().data["razorpay_order_id"]
+        body = {
+            "razorpay_order_id": order_id,
+            "razorpay_payment_id": "pay_1",
+            "razorpay_signature": sign(f"{order_id}|pay_1"),
+        }
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(reverse("donations:verify-payment"), body, format="json")
+        self.assertEqual(Donation.objects.get().payment_method, "")
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(self._captured("evt_after_verify", order_id, method="card").status_code, 200)
+
+        donation = Donation.objects.get()
+        self.assertEqual(donation.status, Donation.Status.PAID)
+        self.assertEqual(donation.payment_method, "card")
+        self.assertEqual(donation.razorpay_payment_id, "pay_1")
+        self.campaign.refresh_from_db()
+        self.assertEqual(self.campaign.raised_paise, 50000)
+        self.assertEqual(self.campaign.donor_count, 1)
+        self.assertEqual(Receipt.objects.count(), 1)
+
     def test_verify_rejects_bad_signature(self):
         order_id = self._create().data["razorpay_order_id"]
         response = self.client.post(reverse("donations:verify-payment"), {
@@ -189,6 +223,28 @@ class DonateFlowTests(TestCase):
         self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
 
     # ── webhook ─────────────────────────────────────────────────────────
+
+    def test_blank_secrets_reject_everything(self):
+        """An HMAC keyed with an empty secret is forgeable, so a blank secret must fail closed."""
+        order_id = self._create().data["razorpay_order_id"]
+        with self.settings(RAZORPAY_KEY_SECRET="", RAZORPAY_WEBHOOK_SECRET=""):
+            verify = self.client.post(reverse("donations:verify-payment"), {
+                "razorpay_order_id": order_id,
+                "razorpay_payment_id": "pay_1",
+                "razorpay_signature": sign(f"{order_id}|pay_1", secret=""),
+            }, format="json")
+            self.assertEqual(verify.status_code, 400)
+
+            body = json.dumps({"id": "evt_forged", "event": "payment.captured", "payload": {
+                "payment": {"entity": {"id": "pay_1", "order_id": order_id, "amount": 50000, "currency": "INR"}},
+            }}).encode()
+            webhook = self.client.generic(
+                "POST", reverse("webhooks:razorpay-webhook"), body, content_type="application/json",
+                HTTP_X_RAZORPAY_SIGNATURE=hmac.new(b"", body, hashlib.sha256).hexdigest(),
+            )
+            self.assertEqual(webhook.status_code, 400)
+        self.assertEqual(Donation.objects.get().status, Donation.Status.CREATED)
+        self.assertFalse(PaymentEvent.objects.exists())
 
     def test_webhook_rejects_bad_signature(self):
         response = self.client.post(
